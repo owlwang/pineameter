@@ -591,6 +591,12 @@ class CenterApp:
             self._ensure_column(conn, "commands", "lease_until_ms", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column(conn, "commands", "result_json", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(conn, "channel_catalog", "genre", "TEXT NOT NULL DEFAULT ''")
+            _rm_cols = {r[1] for r in conn.execute("PRAGMA table_info(rollup_minute_channel)").fetchall()}
+            _had_ad_col = "ad_person_s" in _rm_cols
+            for _cn in ("ad_person_s", "prog_person_s", "ad_gaze_tv_person_s", "prog_gaze_tv_person_s"):
+                self._ensure_column(conn, "rollup_minute_channel", _cn, "INTEGER NOT NULL DEFAULT 0")
+            if not _had_ad_col:
+                conn.execute("INSERT OR REPLACE INTO server_counters(k,v) VALUES ('analytics_rollup_minute_done', 0)")
             self._ensure_column(conn, "commands", "attempts", "INTEGER NOT NULL DEFAULT 0")
             for stmt in INDEXES_SQL.split(";"):
                 stmt = stmt.strip()
@@ -1936,6 +1942,31 @@ class CenterHandler(BaseHTTPRequestHandler):
                             if not hid_q:
                                 raise ValueError("household_id required")
                             return self._json(an.household_detail(hid_q, hours=self._qs_int(qs, "hours", 24, 1, 336)))
+                        if path == "/api/admin/analytics/trends":
+                            ch_raw = str((qs.get("channels") or [""])[0] or "")
+                            ch_list = [c.strip() for c in ch_raw.split(",") if c.strip()] if ch_raw else None
+                            inc_u = str((qs.get("include_unlocked") or ["0"])[0]).lower() in ("1", "true", "yes")
+                            cmp_y = str((qs.get("compare_yesterday") or ["1"])[0]).lower() not in ("0", "false", "no")
+                            f_q = self._qs_int(qs, "from_ts", 0, 0, 4_000_000_000) if (qs.get("from_ts") or [None])[0] is not None else None
+                            t_q = self._qs_int(qs, "to_ts", 0, 0, 4_000_000_000) if (qs.get("to_ts") or [None])[0] is not None else None
+                            return self._json(an.trends(
+                                hours=self._qs_int(qs, "hours", 24, 1, 336),
+                                from_ts=f_q, to_ts=t_q,
+                                bucket_s=self._qs_int(qs, "bucket_s", 0, 0, 3600),
+                                top_channels=self._qs_int(qs, "top_channels", 6, 1, 12),
+                                channel_keys=ch_list, include_unlocked=inc_u, compare_yesterday=cmp_y,
+                            ))
+                        if path == "/api/admin/analytics/audience-metrics":
+                            f_q = self._qs_int(qs, "from_ts", 0, 0, 4_000_000_000) if (qs.get("from_ts") or [None])[0] is not None else None
+                            t_q = self._qs_int(qs, "to_ts", 0, 0, 4_000_000_000) if (qs.get("to_ts") or [None])[0] is not None else None
+                            r_q = self._qs_int(qs, "reach_min_s", 60, 1, 1800) if (qs.get("reach_min_s") or [None])[0] is not None else None
+                            return self._json(an.audience_metrics(hours=self._qs_int(qs, "hours", 24, 1, 336), from_ts=f_q, to_ts=t_q, reach_min_s=r_q))
+                        if path == "/api/admin/analytics/regions":
+                            f_q = self._qs_int(qs, "from_ts", 0, 0, 4_000_000_000) if (qs.get("from_ts") or [None])[0] is not None else None
+                            t_q = self._qs_int(qs, "to_ts", 0, 0, 4_000_000_000) if (qs.get("to_ts") or [None])[0] is not None else None
+                            return self._json(an.regions_breakdown(hours=self._qs_int(qs, "hours", 24, 1, 336), from_ts=f_q, to_ts=t_q))
+                        if path == "/api/admin/analytics/settings":
+                            return self._json(an.get_analytics_settings())
                         if path == "/api/admin/analytics/overview":
                             return self._json(an.overview(window_s=self._qs_int(qs, "window_s", 60, 5, 3600)))
                         if path == "/api/admin/analytics/channels/now":
@@ -1982,6 +2013,20 @@ class CenterHandler(BaseHTTPRequestHandler):
                     if body.get("household_id") and not body.get("device_id"):
                         return self._json({"ok": True, **cmd}, 201)
                     return self._json({"ok": True, "command": cmd}, 201)
+                if path == "/api/admin/analytics/settings":
+                    self._require_admin()
+                    body = self._read_json()
+                    try:
+                        u_val = body.get("universe_population")
+                        r_val = body.get("reach_min_s")
+                        u_int = int(u_val) if u_val is not None and u_val != "" else None
+                        r_int = int(r_val) if r_val is not None and r_val != "" else None
+                    except (TypeError, ValueError):
+                        raise ApiError(400, "universe_population and reach_min_s must be integers") from None
+                    try:
+                        return self._json(self.app.analytics.update_analytics_settings(universe_population=u_int, reach_min_s=r_int))
+                    except ValueError as ve:
+                        raise ApiError(400, str(ve)) from None
                 if path == "/api/admin/analytics/rebuild-rollups":
                     self._require_admin()
                     return self._json(self.app.analytics.rebuild_all_rollups())
