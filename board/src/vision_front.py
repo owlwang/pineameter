@@ -10,6 +10,9 @@ Device-verified MaixPy 4.12.6 facts:
 """
 
 import math
+import os
+import time
+from pathlib import Path
 from typing import Any
 
 
@@ -334,6 +337,178 @@ def dedup_nested_boxes(boxes: list[tuple[int, int, int, int, float]], iou_th: fl
     return kept
 
 
+AI_ISP_MODES = ("off", "auto", "on")
+
+
+def normalize_ai_isp_mode(value: Any) -> str | None:
+    """Normalize user/model AI ISP value to 'off' | 'auto' | 'on' (or None if invalid)."""
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if value is None:
+        return None
+    s = str(value).strip().lower()
+    mapping = {
+        "off": "off", "0": "off", "false": "off", "disable": "off", "disabled": "off",
+        "关闭": "off", "关": "off", "关掉": "off",
+        "on": "on", "1": "on", "true": "on", "enable": "on", "enabled": "on",
+        "开启": "on", "开": "on", "打开": "on",
+        "auto": "auto", "automatic": "auto", "自动": "auto", "自动模式": "auto",
+    }
+    return mapping.get(s)
+
+
+def set_kv_conf_line(text: str, key: str, value: str) -> str:
+    """Set flat key=value entry (MaixPy /boot/configs format), removing duplicates."""
+    prefix = key + "="
+    out: list[str] = []
+    seen = False
+    for ln in str(text).splitlines():
+        if ln.strip().startswith(prefix):
+            if not seen:
+                out.append(f"{key}={value}")
+                seen = True
+            continue
+        out.append(ln)
+    if not seen:
+        out.append(f"{key}={value}")
+    return "\n".join(out) + "\n"
+
+
+def set_ini_bool_key(text: str, key: str, value: int | bool) -> str:
+    """Set INI key = 0/1 (sensor .ini bAiIspEnable), inserting under [pipe] if absent."""
+    val_str = "1" if bool(value) else "0"
+    target_k = key.strip().lower()
+    out: list[str] = []
+    inserted = False
+    for ln in str(text).splitlines():
+        s = ln.strip()
+        if s and not s.startswith("#") and not s.startswith(";") and "=" in s:
+            k = s.split("=", 1)[0].strip().lower()
+            if k == target_k:
+                if not inserted:
+                    out.append(f"{key} = {val_str}")
+                    inserted = True
+                continue
+        out.append(ln)
+    if inserted:
+        return "\n".join(out) + "\n"
+
+    res: list[str] = []
+    put = False
+    for ln in out:
+        res.append(ln)
+        if not put and ln.strip().lower() == "[pipe]":
+            res.append(f"{key} = {val_str}")
+            put = True
+    if not put:
+        if res and res[-1] != "":
+            res.append("")
+        res.extend(["[pipe]", f"{key} = {val_str}"])
+    return "\n".join(res) + "\n"
+
+
+def refresh_sys_config_cache() -> None:
+    """Reload shared C++ sys_conf_ini from /boot/configs after direct file edits.
+
+    MaixPy camera open (bAiispEnable) and NPU model loader (_vnpu vs _npu) both read
+    get_sys_config_kv(..., from_cache=True) in C++. Calling from_cache=False triggers
+    create_sys_conf_load() into the global static sys_conf_ini for the whole process.
+    Pure no-op on hosts without maix.
+    """
+    try:
+        from maix import app as maix_app  # type: ignore
+
+        maix_app.get_sys_config_kv("npu", "ai_isp", "0", False)
+    except Exception:
+        pass
+
+
+class AiIspFileController:
+    """Atomic editor for sensor bAiIspEnable + MaixPy npu.ai_isp config, with exact baseline restore.
+
+    Pure stdlib (no maix imports). Captures baseline bytes before first modification so repeated
+    ON/OFF switches never accumulate edits, and restore_baseline() returns byte-identical files.
+    """
+
+    DEFAULT_INI_PATHS = (
+        "/opt/etc/os04d10_sdr_online.ini",
+        "/opt/etc/os04d10_sdr_online_720p.ini",
+    )
+
+    def __init__(
+        self,
+        ini_paths: list[str | Path] | tuple | None = None,
+        boot_configs_path: str | Path | None = "/boot/configs",
+        backup_dir: str | Path | None = None,
+    ):
+        self.ini_paths = [Path(p) for p in (self.DEFAULT_INI_PATHS if ini_paths is None else ini_paths)]
+        self.boot_configs_path = Path(boot_configs_path) if boot_configs_path is not None else None
+        self.backup_dir = Path(backup_dir) if backup_dir is not None else None
+        self._baseline: dict[str, bytes] = {}
+
+    def _targets(self) -> list[Path]:
+        ps = [p for p in self.ini_paths if p.is_file()]
+        if self.boot_configs_path is not None and self.boot_configs_path.is_file():
+            ps.append(self.boot_configs_path)
+        return ps
+
+    def capture_baseline(self) -> None:
+        for p in self._targets():
+            sp = str(p)
+            if sp not in self._baseline:
+                data = p.read_bytes()
+                self._baseline[sp] = data
+                if self.backup_dir is not None:
+                    try:
+                        self.backup_dir.mkdir(parents=True, exist_ok=True)
+                        bp = self.backup_dir / (p.name + ".orig")
+                        if not bp.exists():
+                            bp.write_bytes(data)
+                            os.chmod(bp, 0o600)
+                    except OSError:
+                        pass
+
+    @staticmethod
+    def _atomic_write(path: Path, data: bytes) -> None:
+        tmp = path.with_name(path.name + ".aiisp_tmp")
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.chmod(tmp, path.stat().st_mode & 0o777)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+        os.sync()
+
+    def apply_enabled(self, enabled: bool) -> dict[str, Any]:
+        self.capture_baseline()
+        on_flag = bool(enabled)
+        changed: list[str] = []
+        for p in self._targets():
+            sp = str(p)
+            base = self._baseline.get(sp, p.read_bytes()).decode("utf-8", errors="ignore")
+            if self.boot_configs_path is not None and p == self.boot_configs_path:
+                new_txt = set_kv_conf_line(base, "maix_npu_ai_isp", "1" if on_flag else "0")
+            else:
+                new_txt = set_ini_bool_key(base, "bAiIspEnable", 1 if on_flag else 0)
+            data = new_txt.encode("utf-8")
+            if p.read_bytes() != data:
+                self._atomic_write(p, data)
+                changed.append(sp)
+        return {"enabled": on_flag, "changed_files": changed}
+
+    def restore_baseline(self) -> dict[str, Any]:
+        restored: list[str] = []
+        for sp, data in list(self._baseline.items()):
+            p = Path(sp)
+            if p.is_file() and p.read_bytes() != data:
+                self._atomic_write(p, data)
+                restored.append(sp)
+        return {"restored_files": restored}
+
+
 class SimplePersonTracker:
     """Deterministic pure-Python IoU tracker producing stable anonymous V1..Vn IDs."""
 
@@ -417,6 +592,89 @@ class MaixVisionFront:
         self.keypoints_rel: dict = {}
         self.frame_keypoints_by_vid: dict = {}
         self.box_norm_by_vid: dict = {}
+        self.aiisp_running = False
+
+    def is_aiisp_running(self) -> bool:
+        if self.cam is None or not hasattr(self.cam, "get_aiisp_workmode"):
+            return False
+        try:
+            return bool(self.cam.get_aiisp_workmode())
+        except Exception:
+            return False
+
+    def get_exposure_us(self) -> float | None:
+        """Current sensor exposure in microseconds (primary low-light signal; AE hides light loss in luma)."""
+        if self.cam is None or not hasattr(self.cam, "exposure"):
+            return None
+        try:
+            v = float(self.cam.exposure(-1))
+            if v == v and 100.0 <= v <= 500000.0:
+                return v
+        except Exception:
+            pass
+        return None
+
+    def reopen_with_aiisp(
+        self,
+        aiisp_on: bool,
+        file_ctrl: AiIspFileController,
+        load_emotion: bool = True,
+        enricher: Any = None,
+    ) -> dict[str, Any]:
+        """Close camera+NPU, write AI ISP configs, reopen camera and reload all NPU models.
+
+        Must be called from the thread that owns vision (main measurement loop), never concurrently
+        with read_frame_copy()/detect_scene(). Keeps self.tracker so V1..Vn track IDs survive.
+        """
+        import gc
+
+        t0 = time.monotonic()
+        # 1) Write ISP + model NPU-slice selection BEFORE opening camera and loading models
+        file_ctrl.apply_enabled(bool(aiisp_on))
+        refresh_sys_config_cache()
+
+        # 2) Close camera and drop NPU models so slice switch takes effect cleanly
+        self.close()
+        self.npu_errors.clear()
+        gc.collect()
+        time.sleep(0.5)
+
+        # 3) Reopen camera and let ISP stream/AE warm up with real blocking reads
+        self.open()
+        for _ in range(18):
+            try:
+                item = self.cam.read() if self.cam is not None else None
+                del item
+            except Exception:
+                pass
+            time.sleep(0.04)
+        time.sleep(0.4)
+
+        # 4) Reload local NPU models (loader reads npu.ai_isp to pick _vnpu vs _npu .axmodel)
+        self.open_local_npu(load_emotion=load_emotion)
+
+        # 5) Reload enrichment models (face recognizer + monocular depth) on matching NPU slice
+        enricher_ok = None
+        if enricher is not None and hasattr(enricher, "reload_models"):
+            try:
+                er = enricher.reload_models()
+                enricher_ok = bool(er.get("available", er.get("ok", False))) if isinstance(er, dict) else True
+            except Exception as exc:
+                enricher_ok = False
+                self.npu_errors.append(f"enricher_reload:{type(exc).__name__}")
+
+        # Re-read after model loading as well (several more seconds of streaming have elapsed)
+        self.aiisp_running = self.is_aiisp_running()
+
+        dt_ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "target_on": bool(aiisp_on),
+            "aiisp_running": bool(self.aiisp_running),
+            "npu_ready": bool(self.npu_ready),
+            "npu_errors": list(self.npu_errors),
+            "enricher_ok": enricher_ok,
+            "restart_ms": dt_ms,
+        }
 
     def open(self) -> None:
         from maix import camera, image  # type: ignore

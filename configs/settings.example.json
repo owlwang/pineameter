@@ -78,11 +78,23 @@
     "interval_s": 60.0,
     "initial_delay_s": 35.0,
     "tune_cooldown_s": 60.0,
+    "ai_isp_cooldown_s": 300.0,
     "switch_cooldown_s": 60.0,
     "manual_override_s": 180.0,
     "window_seconds": 120,
     "min_confidence": 0.55,
     "max_runs_per_session": 100
+  },
+  "ai_isp": {
+    "mode": "auto",
+    "cooldown_s": 120.0,
+    "exp_on_threshold_us": 35000.0,
+    "exp_off_threshold_us": 22000.0,
+    "luma_on_threshold": 75.0,
+    "luma_off_threshold": 100.0,
+    "auto_hold_s": 15.0,
+    "switch_timeout_s": 30.0,
+    "restore_on_exit": true
   },
   "agent": {
     "model_fast": "MiniCPM5-2B",

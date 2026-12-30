@@ -677,6 +677,37 @@ class RuntimeEngine:
         from .agent_supervisor import AgentSupervisor
 
         self.agent_supervisor = AgentSupervisor(settings, model_name=str(settings.get("agent", {}).get("model_fast", "MiniCPM5-2B")))
+
+        # Dark-mode AI ISP (weak light auto-on, bright light original ISP + full NPU; MiniCPM5 tunable)
+        from .vision_front import AiIspFileController, normalize_ai_isp_mode
+
+        isp_cfg = settings.get("ai_isp") if isinstance(settings.get("ai_isp"), Mapping) else {}
+        mode_raw = isp_cfg.get("mode", settings.get("camera", {}).get("ai_isp", "auto"))
+        self.ai_isp_mode = normalize_ai_isp_mode(mode_raw) or "auto"
+        self.ai_isp_active = False
+        self.ai_isp_cooldown_s = max(30.0, float(isp_cfg.get("cooldown_s", 120.0)))
+        self.ai_isp_exp_on_us = max(5000.0, float(isp_cfg.get("exp_on_threshold_us", 35000.0)))
+        self.ai_isp_exp_off_us = max(2000.0, min(self.ai_isp_exp_on_us - 2000.0, float(isp_cfg.get("exp_off_threshold_us", 22000.0))))
+        self.ai_isp_luma_on = max(10.0, min(200.0, float(isp_cfg.get("luma_on_threshold", 75.0))))
+        self.ai_isp_luma_off = max(self.ai_isp_luma_on + 5.0, min(240.0, float(isp_cfg.get("luma_off_threshold", 100.0))))
+        self.ai_isp_auto_hold_s = max(5.0, min(120.0, float(isp_cfg.get("auto_hold_s", 15.0))))
+        self.ai_isp_switch_timeout_s = max(5.0, min(60.0, float(isp_cfg.get("switch_timeout_s", 30.0))))
+        self.ai_isp_restore_on_exit = bool(isp_cfg.get("restore_on_exit", True))
+        self._ai_isp_last_switch_mono = -1e9
+        self._ai_isp_luma_ema: float | None = None
+        self._ai_isp_exp_ema_us: float | None = None
+        self._ai_isp_auto_cand: bool | None = None
+        self._ai_isp_auto_since = 0.0
+        self._ai_isp_last_light_check_mono = 0.0
+        self.ai_isp_switches = 0
+        self.ai_isp_last_switch_ms: int | None = None
+        self.ai_isp_last_error = ""
+        self._ai_isp_req_lock = threading.Lock()
+        self._ai_isp_pending_req: dict | None = None
+        self._ai_isp_applying = False
+        self._main_loop_running = False
+        self._ai_isp_file_ctrl = AiIspFileController(backup_dir=self.data_dir / "ai_isp_baseline")
+
         self._ablation_running = False
         self._ablation_result: dict[str, Any] | None = None
         self.tool_ctx = self._make_tool_context()
@@ -948,6 +979,8 @@ class RuntimeEngine:
                 "sampling_profile": self.profile,
                 "vlm_interval_s": round(self._current_vlm_interval_s(), 2),
                 "sample_interval_s": round(self._current_sample_interval_s(), 2),
+                "ai_isp": self.ai_isp_mode,
+                "ai_isp_active": bool(self.ai_isp_active),
                 "sound_label": self.sound_label,
                 "channel_name": self.content_segmenter.channel_name if self.lcd_enabled else None,
                 "channel_id": self.content_segmenter.channel_id if self.lcd_enabled else None,
@@ -981,36 +1014,265 @@ class RuntimeEngine:
             return {"ok": True, "profile": self.profile, "sample_interval_s": iv, "vlm_interval_s": iv_v, "source": source}
 
     def _tool_tune_sampling(self, params: dict, source: str = "agent") -> dict:
-        """Apply validated numeric tuning (clamped by validate_and_clamp before calling)."""
+        """Apply validated tuning (numeric cadence fields + optional ai_isp mode)."""
+        params = dict(params or {})
+        has_freq = ("sample_interval_s" in params) or ("vlm_interval_s" in params)
+        has_num = has_freq or ("dwell_s" in params)
+        has_isp = "ai_isp" in params and params.get("ai_isp") is not None
+
         with self.lock:
-            cur_s = self._current_sample_interval_s()
-            cur_v = self._current_vlm_interval_s()
-            cur_d = float(self.dwell_gate.dwell_normal_s)
-            has_freq = ("sample_interval_s" in params) or ("vlm_interval_s" in params)
-            new_s = float(params.get("sample_interval_s", cur_s))
-            new_v = float(params.get("vlm_interval_s", cur_v))
-            if "sample_interval_s" in params and "vlm_interval_s" not in params and self.profile != "custom":
+            if has_num:
+                cur_s = self._current_sample_interval_s()
+                cur_v = self._current_vlm_interval_s()
+                cur_d = float(self.dwell_gate.dwell_normal_s)
+                new_s = float(params.get("sample_interval_s", cur_s))
+                new_v = float(params.get("vlm_interval_s", cur_v))
+                if "sample_interval_s" in params and "vlm_interval_s" not in params and self.profile != "custom":
+                    new_v = max(new_v, new_s)
                 new_v = max(new_v, new_s)
-            new_v = max(new_v, new_s)
-            new_d = float(params.get("dwell_s", cur_d))
-            if has_freq:
-                self.profile = "custom"
-                self.custom_sample_interval_s = round(max(2.0, min(15.0, new_s)), 2)
-                self.custom_vlm_interval_s = round(max(3.0, min(30.0, new_v)), 2)
-            self.dwell_gate.set_normal_dwell(new_d)
-            self.dwell_snap = self.dwell_gate.snapshot(profile=self.profile)
-            if source != "supervisor":
+                new_d = float(params.get("dwell_s", cur_d))
+                if has_freq:
+                    self.profile = "custom"
+                    self.custom_sample_interval_s = round(max(2.0, min(15.0, new_s)), 2)
+                    self.custom_vlm_interval_s = round(max(3.0, min(30.0, new_v)), 2)
+                self.dwell_gate.set_normal_dwell(new_d)
+                self.dwell_snap = self.dwell_gate.snapshot(profile=self.profile)
+                if source != "supervisor":
+                    self._manual_override_until_mono = time.monotonic() + float(self.agent_supervisor.cfg.get("manual_override_s", 180.0))
+                self._apply_fusion_cadence()
+                self.note = f"调参已生效（{'MiniCPM5主动' if source == 'supervisor' else '工具'}）：本地 {self._current_sample_interval_s():.2f}s / MiniCPM-V {self._current_vlm_interval_s():.2f}s / 驻留 {self.dwell_gate.target_dwell_s(self.profile):.2f}s"
+                self._log_event(self.note)
+            elif has_isp and source != "supervisor":
                 self._manual_override_until_mono = time.monotonic() + float(self.agent_supervisor.cfg.get("manual_override_s", 180.0))
-            self._apply_fusion_cadence()
-            iv_s = round(self._current_sample_interval_s(), 2)
-            iv_v = round(self._current_vlm_interval_s(), 2)
-            dwell_now = round(float(self.dwell_gate.target_dwell_s(self.profile)), 2)
-            self.note = f"调参已生效（{'MiniCPM5主动' if source == 'supervisor' else '工具'}）：本地 {iv_s}s / MiniCPM-V {iv_v}s / 驻留 {dwell_now}s"
-            self._log_event(self.note)
-            return {
-                "ok": True, "profile": self.profile, "sample_interval_s": iv_s,
-                "vlm_interval_s": iv_v, "dwell_before_vlm_s": dwell_now, "source": source,
+
+            res_num = {
+                "ok": True, "profile": self.profile, "sample_interval_s": round(self._current_sample_interval_s(), 2),
+                "vlm_interval_s": round(self._current_vlm_interval_s(), 2),
+                "dwell_before_vlm_s": round(float(self.dwell_gate.target_dwell_s(self.profile)), 2), "source": source,
             }
+
+        if not has_isp:
+            return res_num
+
+        from .vision_front import normalize_ai_isp_mode
+
+        m = normalize_ai_isp_mode(params.get("ai_isp"))
+        if m is None:
+            return {**res_num, "ok": False, "error": "ai_isp 只能是 off / auto / on 之一"}
+        prev_mode = self.ai_isp_mode
+        self._ai_isp_auto_cand = None
+        if m == "auto":
+            self.ai_isp_mode = m
+            note = f"AI ISP 已设为 auto 自动光感模式（曝光≥{self.ai_isp_exp_on_us / 1000.0:.0f}ms 弱光自动开启、≤{self.ai_isp_exp_off_us / 1000.0:.0f}ms 亮光关闭）"
+            with self.lock:
+                self.note = note
+            self._log_event(note)
+            return {**res_num, "ai_isp": m, "ai_isp_active": self.ai_isp_active, "ai_isp_changed": False, "note": note}
+
+        target_on = (m == "on")
+        sw = self.request_ai_isp(target_on, reason=f"{source} 调参 ai_isp={m}", source=source)
+        # Keep desired mode aligned with accepted switch so mode and active state never diverge on cooldown/error
+        self.ai_isp_mode = m if sw.get("ok") else prev_mode
+        note = (
+            f"AI ISP 模式 {m}（管线实际={'开启' if sw.get('ai_isp_active') else '关闭'}）"
+            if sw.get("ok") else f"AI ISP 调整未执行：{sw.get('error', '')}"
+        )
+        with self.lock:
+            self.note = note
+        self._log_event(note)
+        return {**res_num, **sw, "ai_isp": self.ai_isp_mode, "ai_isp_requested": m}
+
+    # ---------------- Dark-mode AI ISP pipeline switching (main-loop owned) ----------------
+
+    def ai_isp_state_dict(self) -> dict[str, Any]:
+        return {
+            "mode": self.ai_isp_mode,
+            "active": bool(self.ai_isp_active),
+            "exposure_us": round(self._ai_isp_exp_ema_us, 0) if self._ai_isp_exp_ema_us is not None else None,
+            "ambient_luma": round(self._ai_isp_luma_ema, 1) if self._ai_isp_luma_ema is not None else None,
+            "switches": self.ai_isp_switches,
+            "last_switch_ms": self.ai_isp_last_switch_ms,
+            "last_error": self.ai_isp_last_error,
+            "cooldown_s": self.ai_isp_cooldown_s,
+            "exp_on_threshold_us": self.ai_isp_exp_on_us,
+            "exp_off_threshold_us": self.ai_isp_exp_off_us,
+        }
+
+    def _prepare_ai_isp_for_startup(self) -> None:
+        """Before first vision.open(): align config files with initial pipeline NPU mode (idempotent, crash-safe)."""
+        try:
+            from .vision_front import refresh_sys_config_cache
+
+            self._ai_isp_file_ctrl.apply_enabled(self.ai_isp_mode == "on")
+            refresh_sys_config_cache()
+        except Exception as exc:
+            self.ai_isp_last_error = f"startup_cfg:{type(exc).__name__}"
+
+    def _reopen_pipeline_for_isp(self, target_on: bool) -> bool:
+        """Close camera + NPU models, apply config, reopen and reload all NPU models. Returns actual AI ISP state."""
+        if hasattr(self.vision, "reopen_with_aiisp"):
+            info = self.vision.reopen_with_aiisp(
+                bool(target_on), self._ai_isp_file_ctrl, load_emotion=True, enricher=self.enricher,
+            )
+            return bool(info.get("aiisp_running")) if isinstance(info, dict) else bool(target_on)
+
+        self.vision.close()
+        self._ai_isp_file_ctrl.apply_enabled(bool(target_on))
+        self.vision.open()
+        if hasattr(self.vision, "open_local_npu"):
+            self.vision.open_local_npu(load_emotion=True)
+        if hasattr(self.enricher, "reload_models"):
+            try:
+                self.enricher.reload_models()
+            except Exception:
+                pass
+        if hasattr(self.vision, "is_aiisp_running"):
+            return bool(self.vision.is_aiisp_running())
+        return bool(target_on)
+
+    def _do_ai_isp_switch(self, target_on: bool, reason: str = "", now_mono: float | None = None) -> dict:
+        prev_active = bool(self.ai_isp_active)
+        perf_t0 = time.monotonic()
+        try:
+            actual_on = self._reopen_pipeline_for_isp(target_on)
+            if actual_on != target_on:
+                raise RuntimeError(f"AI ISP 状态校验不符（期望 {target_on}，实测 {actual_on}）")
+            dt_ms = int((time.monotonic() - perf_t0) * 1000)
+            switch_stamp = time.monotonic() if now_mono is None else float(now_mono)
+            with self.lock:
+                self.ai_isp_active = actual_on
+                self._ai_isp_last_switch_mono = switch_stamp
+                self.ai_isp_switches += 1
+                self.ai_isp_last_switch_ms = dt_ms
+                self.ai_isp_last_error = ""
+                self._ai_isp_auto_cand = None
+                self._ai_isp_auto_since = 0.0
+            self._log_event(f"AI ISP 已{'开启' if target_on else '关闭'}（{reason[:40]}），管线切换耗时 {dt_ms}ms")
+            return {"ok": True, "ai_isp_active": actual_on, "changed": True, "restart_ms": dt_ms}
+        except Exception as exc:
+            err = f"{type(exc).__name__}: {str(exc)[:90]}"
+            rolled_back = False
+            try:
+                rb_on = self._reopen_pipeline_for_isp(prev_active)
+                rolled_back = (rb_on == prev_active)
+            except Exception:
+                rolled_back = False
+            fail_stamp = time.monotonic() if now_mono is None else float(now_mono)
+            with self.lock:
+                self.ai_isp_active = prev_active if rolled_back else False
+                self._ai_isp_last_switch_mono = fail_stamp
+                self.ai_isp_last_error = err + ("（已回滚）" if rolled_back else "（回滚未确认）")
+            return {
+                "ok": False, "error": self.ai_isp_last_error,
+                "ai_isp_active": self.ai_isp_active, "changed": False,
+            }
+
+    def request_ai_isp(self, target_on: bool, reason: str = "", source: str = "agent") -> dict:
+        target_on = bool(target_on)
+        if target_on == self.ai_isp_active:
+            return {"ok": True, "ai_isp_active": self.ai_isp_active, "changed": False, "note": "AI ISP 已是目标状态，无需重启管线"}
+        remain = self.ai_isp_cooldown_s - (time.monotonic() - self._ai_isp_last_switch_mono)
+        if remain > 0:
+            return {
+                "ok": False, "error": f"AI ISP 切换冷却中（还需 {int(round(remain))}s）",
+                "ai_isp_active": self.ai_isp_active, "changed": False,
+            }
+
+        if not self._main_loop_running:
+            res = self._do_ai_isp_switch(target_on, reason=reason)
+            res["ai_isp"] = self.ai_isp_mode
+            return res
+
+        with self._ai_isp_req_lock:
+            if self._ai_isp_applying:
+                return {"ok": False, "error": "上一次 AI ISP 切换正在执行中", "ai_isp_active": self.ai_isp_active, "changed": False}
+            old = self._ai_isp_pending_req
+            if old is not None and not old["event"].is_set():
+                old["result"] = {"ok": False, "error": "被更新的 AI ISP 请求取代"}
+                old["event"].set()
+            req = {"target_on": target_on, "reason": str(reason)[:120], "event": threading.Event(), "result": None}
+            self._ai_isp_pending_req = req
+
+        done = req["event"].wait(timeout=self.ai_isp_switch_timeout_s)
+        if done and isinstance(req["result"], dict):
+            out = dict(req["result"])
+            out["ai_isp"] = self.ai_isp_mode
+            return out
+        return {
+            "ok": True, "ai_isp": self.ai_isp_mode, "ai_isp_active": self.ai_isp_active,
+            "ai_isp_pending": True, "changed": False, "note": "已下发 AI ISP 切换请求，主循环正在重启相机管线",
+        }
+
+    def _service_ai_isp_requests(self) -> None:
+        with self._ai_isp_req_lock:
+            req = self._ai_isp_pending_req
+            self._ai_isp_pending_req = None
+            if req is None:
+                return
+            self._ai_isp_applying = True
+        res: dict[str, Any]
+        try:
+            res = self._do_ai_isp_switch(bool(req["target_on"]), reason=str(req.get("reason") or ""))
+        except Exception as exc:
+            res = {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:90]}", "ai_isp_active": self.ai_isp_active}
+        finally:
+            self._ai_isp_applying = False
+        req["result"] = res
+        req["event"].set()
+
+    def _service_ai_isp_auto(self, now_mono: float) -> None:
+        """Update light sensor EMA; in auto mode switch on weak light (high exposure), off in bright light."""
+        if (now_mono - self._ai_isp_last_light_check_mono) >= 1.5:
+            self._ai_isp_last_light_check_mono = now_mono
+            exp_us = None
+            if hasattr(self.vision, "get_exposure_us"):
+                try:
+                    exp_us = self.vision.get_exposure_us()
+                except Exception:
+                    exp_us = None
+            if exp_us is not None and 100.0 <= float(exp_us) <= 500000.0:
+                self._ai_isp_exp_ema_us = float(exp_us) if self._ai_isp_exp_ema_us is None else (0.7 * self._ai_isp_exp_ema_us + 0.3 * float(exp_us))
+            frame = self.latest_frame
+            if frame is not None and hasattr(frame, "to_bytes"):
+                try:
+                    import numpy as np
+
+                    w, h = int(frame.width()), int(frame.height())
+                    raw = frame.to_bytes()
+                    if raw and len(raw) >= w * h * 3:
+                        arr = np.frombuffer(raw, dtype=np.uint8)[: w * h * 3].reshape(h, w, 3)[::8, ::8].astype(np.float32)
+                        luma = float((0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]).mean())
+                        self._ai_isp_luma_ema = luma if self._ai_isp_luma_ema is None else (0.75 * self._ai_isp_luma_ema + 0.25 * luma)
+                except Exception:
+                    pass
+
+        if self.ai_isp_mode != "auto" or self.paused:
+            return
+
+        cand: bool | None = None
+        if self._ai_isp_exp_ema_us is not None:
+            if not self.ai_isp_active and self._ai_isp_exp_ema_us >= self.ai_isp_exp_on_us:
+                cand = True
+            elif self.ai_isp_active and self._ai_isp_exp_ema_us <= self.ai_isp_exp_off_us:
+                cand = False
+        elif self._ai_isp_luma_ema is not None:
+            if not self.ai_isp_active and self._ai_isp_luma_ema < self.ai_isp_luma_on:
+                cand = True
+            elif self.ai_isp_active and self._ai_isp_luma_ema > self.ai_isp_luma_off:
+                cand = False
+
+        if cand is None or cand != self._ai_isp_auto_cand:
+            self._ai_isp_auto_cand = cand
+            self._ai_isp_auto_since = now_mono
+            return
+        if (now_mono - self._ai_isp_auto_since) < self.ai_isp_auto_hold_s:
+            return
+        if (now_mono - self._ai_isp_last_switch_mono) < self.ai_isp_cooldown_s:
+            return
+        self._ai_isp_auto_cand = None
+        self._ai_isp_auto_since = now_mono
+        exp_txt = f"曝光 {self._ai_isp_exp_ema_us / 1000.0:.1f}ms" if self._ai_isp_exp_ema_us is not None else f"亮度 {self._ai_isp_luma_ema:.1f}"
+        self._do_ai_isp_switch(bool(cand), reason=f"auto 光感（{exp_txt}）", now_mono=now_mono)
 
     def _supervisor_tool_exec(self, tool_name: str, tool_args: dict, source: str = "supervisor"):
         from .agent_tools import execute_tool, validate_and_clamp
@@ -1078,6 +1340,10 @@ class RuntimeEngine:
             "sample_interval_s": round(self._current_sample_interval_s(), 2),
             "vlm_interval_s": round(self._current_vlm_interval_s(), 2),
             "dwell_s": round(float(self.dwell_gate.target_dwell_s(profile)), 2),
+            "ai_isp": self.ai_isp_mode,
+            "ai_isp_active": bool(self.ai_isp_active),
+            "ambient_luma": round(self._ai_isp_luma_ema, 1) if self._ai_isp_luma_ema is not None else None,
+            "exposure_ms": round(self._ai_isp_exp_ema_us / 1000.0, 1) if self._ai_isp_exp_ema_us is not None else None,
             "dwell_state": (self.dwell_snap or {}).get("state"),
             "allow_vlm": (self.dwell_snap or {}).get("allow_vlm"),
             "vlm_brief": vlm_brief,
@@ -1788,7 +2054,7 @@ class RuntimeEngine:
         allowed = {
             "toggle_pause", "pause", "resume", "ask", "export", "quit", "set_profile", "highlight",
             "set_dwell", "enroll_face", "list_faces", "remove_face", "clear_faces", "calibrate_distance",
-            "set_supervisor", "run_ablation",
+            "set_supervisor", "run_ablation", "set_ai_isp",
         }
         if action not in allowed:
             return {"ok": False, "error": f"不支持的操作: {action}"}
@@ -1847,6 +2113,15 @@ class RuntimeEngine:
             else:
                 r = {"ok": False, "error": "请提供 true_distance_m 或 pairs"}
             return {**r, "enrichment": self.enricher.status_dict()}
+        if action == "set_ai_isp":
+            from .agent_tools import execute_tool
+
+            mode_raw = body.get("mode", body.get("ai_isp"))
+            try:
+                r = execute_tool("tune_sampling", {"ai_isp": mode_raw}, self.tool_ctx, caller="measurement_agent")
+                return {"ok": bool(r.get("ok", True)), **r}
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)[:80]}
         if action == "set_supervisor":
             en = body.get("enabled")
             iv = body.get("interval_s")
@@ -1972,7 +2247,9 @@ class RuntimeEngine:
                     "sample_interval_s": round(self._current_sample_interval_s(), 2),
                     "vlm_interval_s": round(self._current_vlm_interval_s(), 2),
                     "dwell_s": round(float(self.dwell_gate.target_dwell_s(self.profile)), 2),
+                    "ai_isp": self.ai_isp_mode,
                 },
+                "ai_isp_state": self.ai_isp_state_dict(),
                 "supervisor": {**self.agent_supervisor.snapshot(), "manual_override_left_s": max(0, int(round(self._manual_override_until_mono - time.monotonic())))},
                 "ablation": {"running": self._ablation_running, "result": self._ablation_result},
                 "viewers": [
@@ -2106,6 +2383,7 @@ class RuntimeEngine:
             try:
                 self.storage.insert_session(self.session_id, self.started_wall_ms, consent_ack=True, app_version="0.1.0", note="local_sound_no_acr_v3")
 
+                self._prepare_ai_isp_for_startup()
                 self.vision.open()
                 vision_opened = True
                 if hasattr(self.vision, "open_local_npu"):
@@ -2189,6 +2467,7 @@ class RuntimeEngine:
                 last_commit_mono = started_mono
                 last_snap_mono = started_mono
                 cs_tested = False
+                self._main_loop_running = True
 
                 while not self.stop_event.is_set():
                     if _EXTERNAL_STOP:
@@ -2213,6 +2492,13 @@ class RuntimeEngine:
                         self._auto_done_idx += 1
                         if act:
                             self._handle_ui_action(act)
+
+                    # AI ISP light-adaptive auto mode & queued switching (owned by main loop thread)
+                    try:
+                        self._service_ai_isp_requests()
+                        self._service_ai_isp_auto(now_mono)
+                    except Exception as exc:
+                        self.ai_isp_last_error = f"service:{type(exc).__name__}"
 
                     # 1) Camera read
                     try:
@@ -2386,6 +2672,7 @@ class RuntimeEngine:
                 raise
             finally:
                 self.stop_event.set()
+                self._main_loop_running = False
                 # Join audio capture thread first so no recorder reads happen during close
                 if self.audio_thread is not None:
                     self.audio_thread.join(timeout=2.0)
@@ -2411,6 +2698,14 @@ class RuntimeEngine:
                     with contextlib.suppress(Exception):
                         self.storage.close()
                 gc.collect()
+                # Restore system files AFTER camera/models are fully released, then refresh C++ sys_conf cache
+                # so any late MaixPy config flush writes the restored value (never stale ai_isp=1).
+                if self.ai_isp_restore_on_exit:
+                    with contextlib.suppress(Exception):
+                        from .vision_front import refresh_sys_config_cache
+
+                        self._ai_isp_file_ctrl.restore_baseline()
+                        refresh_sys_config_cache()
 
     def _finalize_and_get_summary(self) -> dict:
         self._flush_event_log()
@@ -2491,6 +2786,7 @@ class FakeVisionAdapter:
 
     def open(self):
         self.opened = True
+        self.closed = False
 
     def open_local_npu(self, load_emotion=False):
         self.npu_ready = True

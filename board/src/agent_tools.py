@@ -124,13 +124,14 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "tune_sampling",
-            "description": "精细调整采样频率参数（数值秒）：本地几何间隔 2~15s、云端 MiniCPM-V 复核间隔 3~30s、首次驻留确认 0~30s。至少给一个字段；VLM 间隔不小于本地间隔。",
+            "description": "精细调整测量参数：本地几何间隔 2~15s、云端 MiniCPM-V 复核间隔 3~30s、首次驻留确认 0~30s、暗光 AI 画质增强 ai_isp（off 关闭 / auto 按亮度自动 / on 开启 NPU 降噪）。至少给一个字段；VLM 间隔不小于本地间隔；ai_isp 切换需重启相机数秒，不要频繁切换。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "sample_interval_s": {"type": "number", "minimum": 2.0, "maximum": 15.0},
                     "vlm_interval_s": {"type": "number", "minimum": 3.0, "maximum": 30.0},
                     "dwell_s": {"type": "number", "minimum": 0.0, "maximum": 30.0},
+                    "ai_isp": {"type": "string", "enum": ["off", "auto", "on"]},
                 },
                 "required": [],
             },
@@ -244,8 +245,15 @@ def validate_and_clamp(name: str, arguments: Any, caller: str = "measurement_age
                 if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
                     raise ToolArgumentError(f"{key} 必须是有限数值")
                 out[key] = round(max(lo, min(hi, float(v))), 2)
+        if "ai_isp" in args and args["ai_isp"] is not None:
+            from .vision_front import normalize_ai_isp_mode
+
+            m = normalize_ai_isp_mode(args["ai_isp"])
+            if m is None:
+                raise ToolArgumentError("ai_isp 只能是 off / auto / on 之一")
+            out["ai_isp"] = m
         if not out:
-            raise ToolArgumentError("tune_sampling 至少需要 sample_interval_s / vlm_interval_s / dwell_s 之一")
+            raise ToolArgumentError("tune_sampling 至少需要 sample_interval_s / vlm_interval_s / dwell_s / ai_isp 之一")
         if "sample_interval_s" in out and "vlm_interval_s" in out and out["vlm_interval_s"] < out["sample_interval_s"]:
             out["vlm_interval_s"] = out["sample_interval_s"]
     elif name == "highlight_timeline":

@@ -275,6 +275,33 @@ class LocalEnricher:
         self.set_calib(a, b)
         return {"ok": True, "cal_a": round(a, 4), "cal_b": round(b, 4)}
 
+    def reload_models(self) -> dict[str, Any]:
+        """Drop loaded NPU handles and reload (plus face library from disk) after an NPU-slice switch."""
+        if self._fr is not None and self.list_labels():
+            try:
+                self._save_face_lib()
+            except Exception:
+                pass
+        self._fr = None
+        self._dm = None
+        self._init_tried = False
+        self.available = True
+        self.init_error = ""
+        try:
+            import gc
+
+            gc.collect()
+        except Exception:
+            pass
+        time.sleep(0.2)
+        ok = self._ensure_models()
+        return {
+            "ok": bool(ok),
+            "available": bool(self.available),
+            "init_error": self.init_error,
+            "labels": self.list_labels(),
+        }
+
     def status_dict(self) -> dict[str, Any]:
         return {
             "available": self.available,

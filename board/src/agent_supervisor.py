@@ -17,6 +17,7 @@ SUPERVISOR_SYSTEM_PROMPT = (
     "- sample_interval_s：本地几何/深度/人脸采样间隔，允许 2~15 秒（越小本地看得越密，越大越省电）。\n"
     "- vlm_interval_s：云端 MiniCPM-V 视觉复核间隔，允许 3~30 秒（越小语义标签越新鲜，越大越省云端配额）。\n"
     "- dwell_s：首次驻留确认秒数，允许 0~30 秒（过滤路人后再启动云端 VLM）。\n"
+    "- ai_isp：暗光 AI 画质增强模式，取 \"off\" / \"auto\" / \"on\"。开启后 NPU 神经网络给画面降噪（暗光噪点可降约九成），但切换时需重启相机数秒且模型改走 VNPU 切片。环境昏暗、噪点多导致人脸/姿态看不清时建议 \"on\" 或 \"auto\"；光线充足保持 \"off\" 或 \"auto\"。切换冷却 300 秒，不要频繁开关。\n"
     "- 也可以直接给 profile 切预设档（normal 常规 / ad_focus 加密观察 / eco 省电），或直接保持现状。\n"
     "决策原则：\n"
     "1) 当前参数已经合适时不要为了改而改，action 用 none。\n"
@@ -25,7 +26,7 @@ SUPERVISOR_SYSTEM_PROMPT = (
     "4) 注意人工手动接管期内不要建议改采样频率。\n"
     "严格只输出一个 JSON 对象，不要 Markdown 围栏：\n"
     '{"action":"none|tune|set_profile|highlight","sample_interval_s":数值或null,"vlm_interval_s":数值或null,'
-    '"dwell_s":数值或null,"profile":null,"ad_index":0,"reason_zh":"不超过45字的具体理由","confidence":0.0到1.0}'
+    '"dwell_s":数值或null,"ai_isp":null,"profile":null,"ad_index":0,"reason_zh":"不超过45字的具体理由","confidence":0.0到1.0}'
 )
 
 
@@ -35,6 +36,7 @@ def default_supervisor_config(settings: Mapping[str, Any] | None = None) -> dict
         "interval_s": 60.0,
         "initial_delay_s": 35.0,
         "tune_cooldown_s": 60.0,
+        "ai_isp_cooldown_s": 300.0,
         "switch_cooldown_s": 60.0,
         "manual_override_s": 180.0,
         "window_seconds": 120,
@@ -79,6 +81,9 @@ def parse_supervisor_decision(raw_text: str) -> dict[str, Any]:
 
     prof_raw = obj.get("profile")
     profile = str(prof_raw).strip() if isinstance(prof_raw, str) and str(prof_raw).strip() in ("normal", "ad_focus", "eco") else None
+    from .vision_front import normalize_ai_isp_mode
+
+    ai_isp = normalize_ai_isp_mode(obj.get("ai_isp")) if obj.get("ai_isp") is not None else None
     try:
         ad_index = int(obj.get("ad_index") or 0)
     except (TypeError, ValueError):
@@ -95,6 +100,8 @@ def parse_supervisor_decision(raw_text: str) -> dict[str, Any]:
     has_nums = any(opt_float(k) is not None for k in ("sample_interval_s", "vlm_interval_s", "dwell_s"))
     if action == "none" and has_nums and action_raw not in ("none", "keep", "保持", "保持现状"):
         action = "tune"
+    if action == "none" and ai_isp is not None:
+        action = "tune"
     if action == "set_profile" and profile is None:
         action = "none"
         reason += "（预设档位名无效，护栏改为保持）"
@@ -104,6 +111,7 @@ def parse_supervisor_decision(raw_text: str) -> dict[str, Any]:
         "sample_interval_s": opt_float("sample_interval_s"),
         "vlm_interval_s": opt_float("vlm_interval_s"),
         "dwell_s": opt_float("dwell_s"),
+        "ai_isp": ai_isp,
         "profile": profile,
         "ad_index": ad_index,
         "reason_zh": reason,
@@ -127,6 +135,9 @@ def plan_guarded_action(
     manual_override_until_mono: float = 0.0,
     last_highlight_idx: int | None = None,
     last_highlight_mono: float = -1e9,
+    cur_ai_isp: str = "off",
+    last_ai_isp_mono: float = -1e9,
+    ai_isp_cooldown_s: float = 300.0,
 ) -> dict[str, Any]:
     """Pure guardrail planner: turns raw model proposal into safe executable plan (or none)."""
     raw_action = str(parsed.get("action") or "none")
@@ -161,9 +172,13 @@ def plan_guarded_action(
         }
 
     if raw_action == "tune":
+        from .vision_front import normalize_ai_isp_mode
+
         raw_s = parsed.get("sample_interval_s")
         raw_v = parsed.get("vlm_interval_s")
         raw_d = parsed.get("dwell_s")
+        raw_isp = parsed.get("ai_isp")
+        ai_isp_val = normalize_ai_isp_mode(raw_isp) if raw_isp is not None else None
 
         s_val = max(2.0, min(15.0, float(raw_s))) if raw_s is not None else None
         v_val = max(3.0, min(30.0, float(raw_v))) if raw_v is not None else None
@@ -185,23 +200,45 @@ def plan_guarded_action(
 
         freq_changed = (s_val is not None and abs(eff_s - cur_sample_s) >= 0.3) or (v_val is not None and abs(eff_v - cur_vlm_s) >= 0.5)
         dwell_changed = d_val is not None and abs(d_val - cur_dwell_s) >= 1.0
+        cur_isp_norm = normalize_ai_isp_mode(cur_ai_isp) or "off"
+        ai_isp_changed = ai_isp_val is not None and ai_isp_val != cur_isp_norm
 
-        if not freq_changed and not dwell_changed:
+        if not freq_changed and not dwell_changed and not ai_isp_changed:
             return _none("目标参数与当前参数基本一致，归为保持现状")
+
+        # Independent cooldowns: strip cooled-down dimension when another valid dimension can still change
+        if ai_isp_changed and (now_mono - last_ai_isp_mono) < ai_isp_cooldown_s:
+            remain_i = max(1, int(round(ai_isp_cooldown_s - (now_mono - last_ai_isp_mono))))
+            guard_notes.append(f"AI ISP 切换冷却中（还需 {remain_i}s），本次不动 AI ISP")
+            ai_isp_changed = False
+            ai_isp_val = None
+
         if freq_changed and (now_mono - last_tune_mono) < tune_cooldown_s:
             remain = int(round(tune_cooldown_s - (now_mono - last_tune_mono)))
-            return _none(f"调参防抖冷却中（还需 {remain}s）")
+            if ai_isp_changed:
+                guard_notes.append(f"采样调参防抖冷却中（还需 {remain}s），本次仅调整 AI ISP")
+                freq_changed = False
+                dwell_changed = False
+                s_val = v_val = d_val = None
+            else:
+                return _none(f"调参防抖冷却中（还需 {remain}s）")
+
+        if not freq_changed and not dwell_changed and not ai_isp_changed:
+            return _none("冷却过滤后无可执行变更")
         if conf < min_confidence:
             return _none(f"调参置信度 {conf:.2f} 低于阈值 {min_confidence}，未执行")
 
         # If preset is switched away from custom defaults when only vlm/dwell given, preserve current effective geom
         args: dict[str, Any] = {}
-        if s_val is not None or (current_profile != "custom" and v_val is not None):
-            args["sample_interval_s"] = eff_s
-        if v_val is not None:
-            args["vlm_interval_s"] = max(eff_v, args.get("sample_interval_s", cur_sample_s))
+        if freq_changed:
+            if s_val is not None or (current_profile != "custom" and v_val is not None):
+                args["sample_interval_s"] = eff_s
+            if v_val is not None:
+                args["vlm_interval_s"] = max(eff_v, args.get("sample_interval_s", cur_sample_s))
         if dwell_changed:
             args["dwell_s"] = d_val
+        if ai_isp_changed and ai_isp_val is not None:
+            args["ai_isp"] = ai_isp_val
         if not args:
             return _none("无可执行的有效参数变更")
 
@@ -245,6 +282,7 @@ def build_supervisor_user_prompt(summary: Mapping[str, Any], ctx: Mapping[str, A
         f"姿势分布：{summary.get('posture_distribution')}，视线分布：{summary.get('gaze_distribution')}\n"
         f"声场状态：{ctx.get('sound_label')}（VAD激活={ctx.get('vad_active')}），当前采样档位：{ctx.get('profile')}\n"
         f"当前生效参数：本地几何间隔 {ctx.get('sample_interval_s')}s、MiniCPM-V 复核间隔 {ctx.get('vlm_interval_s')}s、驻留门槛 {ctx.get('dwell_s')}s\n"
+        f"AI ISP 暗光画质增强：当前模式 {ctx.get('ai_isp', 'auto')}（管线实际={'开' if ctx.get('ai_isp_active') else '关'}，相机当前曝光 {ctx.get('exposure_ms')}ms（弱光一般≥35ms、亮光约10ms），画面亮度均值 {ctx.get('ambient_luma')}）\n"
         f"门控状态：{ctx.get('dwell_state')}（allow_vlm={ctx.get('allow_vlm')}），最近2分钟窗口模型调用成功情况：{ctx.get('vlm_brief')}\n"
         f"人工接管保护状态：{ctx.get('manual_override_text')}\n"
         f"最近几次你的历史决策（避免短时间重复改来改去）：\n{recent_text}\n"
@@ -276,6 +314,7 @@ class AgentSupervisor:
         self.next_due_mono = self.started_mono + float(self.cfg["initial_delay_s"])
         self.last_run_mono = 0.0
         self.last_tune_mono = -1e9
+        self.last_ai_isp_mono = -1e9
         self.last_switch_mono = -1e9
         self.last_highlight_idx: int | None = None
         self.last_highlight_mono = -1e9
@@ -392,6 +431,9 @@ class AgentSupervisor:
                 manual_override_until_mono=manual_until,
                 last_highlight_idx=self.last_highlight_idx,
                 last_highlight_mono=self.last_highlight_mono,
+                cur_ai_isp=str(ctx.get("ai_isp") or "auto"),
+                last_ai_isp_mono=self.last_ai_isp_mono,
+                ai_isp_cooldown_s=float(self.cfg.get("ai_isp_cooldown_s", 300.0)),
             )
             if plan["guard_notes"]:
                 self.blocked_by_guard += 1
@@ -405,7 +447,10 @@ class AgentSupervisor:
                     if executed_action:
                         self.applied_actions += 1
                         if plan["action"] == "tune":
-                            self.last_tune_mono = nm
+                            if any(k in plan["tool_args"] for k in ("sample_interval_s", "vlm_interval_s", "dwell_s")):
+                                self.last_tune_mono = nm
+                            if "ai_isp" in plan["tool_args"]:
+                                self.last_ai_isp_mono = nm
                         elif plan["action"] == "set_profile":
                             self.last_switch_mono = nm
                         elif plan["action"] == "highlight":
@@ -421,12 +466,12 @@ class AgentSupervisor:
                 "latency_ms": round(float(lat_ms), 1),
                 "action": plan["action"],
                 "raw_action": parsed["action"],
-                "raw_args": {k: parsed.get(k) for k in ("profile", "sample_interval_s", "vlm_interval_s", "dwell_s", "ad_index") if parsed.get(k) is not None},
+                "raw_args": {k: parsed.get(k) for k in ("profile", "sample_interval_s", "vlm_interval_s", "dwell_s", "ai_isp", "ad_index") if parsed.get(k) is not None},
                 "applied_args": plan["tool_args"],
                 "reason_zh": parsed["reason_zh"],
                 "guard_notes": plan["guard_notes"],
                 "tool_name": plan["tool_name"],
-                "tool_result": tool_result if not isinstance(tool_result, Mapping) else {k: tool_result.get(k) for k in ("ok", "profile", "sample_interval_s", "vlm_interval_s", "dwell_before_vlm_s", "highlight_ad_index", "error") if k in tool_result},
+                "tool_result": tool_result if not isinstance(tool_result, Mapping) else {k: tool_result.get(k) for k in ("ok", "profile", "sample_interval_s", "vlm_interval_s", "dwell_before_vlm_s", "ai_isp", "ai_isp_active", "ai_isp_pending", "restart_ms", "highlight_ad_index", "error") if k in tool_result},
                 "executed_action": executed_action,
                 "confidence": parsed["confidence"],
             }

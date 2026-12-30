@@ -1,0 +1,443 @@
+from __future__ import annotations
+
+import hashlib
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from board.src.agent_tools import ToolArgumentError, execute_tool, validate_and_clamp
+from board.src.agent_supervisor import (
+    AgentSupervisor,
+    build_supervisor_user_prompt,
+    parse_supervisor_decision,
+    plan_guarded_action,
+)
+from board.src.app_main import FakeAudioAdapter, FakeVisionAdapter, RuntimeEngine
+from board.src.config import load_settings
+from board.src.local_enrich import LocalEnricher
+from board.src.vision_front import (
+    AiIspFileController,
+    normalize_ai_isp_mode,
+    set_ini_bool_key,
+    set_kv_conf_line,
+)
+
+INI_TEXT = """[sensor]
+nWidth = 1280
+
+[pipe]
+nWidth = 1280
+bAiIspEnable = 0
+enCompressMode = 2 ; comment stays
+
+[chn0]
+bEnable = 1
+"""
+
+CFG_TEXT = "maix_wifi_ssid=demo\nmaix_npu_ai_isp=0\nother_key=keep\n"
+
+
+def _make_ctrl(tmp_path: Path):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    ini1 = tmp_path / "os04d10_sdr_online.ini"
+    ini2 = tmp_path / "os04d10_sdr_online_720p.ini"
+    ini1.write_text(INI_TEXT, encoding="utf-8")
+    ini2.write_text(INI_TEXT, encoding="utf-8")
+    cfg = tmp_path / "configs"
+    cfg.write_text(CFG_TEXT, encoding="utf-8")
+    ctrl = AiIspFileController(
+        ini_paths=[ini1, ini2, tmp_path / "nonexistent.ini"],
+        boot_configs_path=cfg,
+        backup_dir=tmp_path / "bak",
+    )
+    return ctrl, (ini1, ini2, cfg), (INI_TEXT.encode(), INI_TEXT.encode(), CFG_TEXT.encode())
+
+
+def _sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def _make_engine(tmp_path: Path, **overrides) -> RuntimeEngine:
+    s = load_settings()
+    s["ai_isp"] = {
+        "mode": "auto",
+        "cooldown_s": 120.0,
+        "exp_on_threshold_us": 35000.0,
+        "exp_off_threshold_us": 22000.0,
+        "luma_on_threshold": 75.0,
+        "luma_off_threshold": 100.0,
+        "auto_hold_s": 15.0,
+        "switch_timeout_s": 5.0,
+        "restore_on_exit": True,
+    }
+    for k, v in overrides.items():
+        s["ai_isp"][k] = v
+    eng = RuntimeEngine(
+        s, vision=FakeVisionAdapter(), audio=FakeAudioAdapter(), screen=None,
+        db_path=tmp_path / "t.db", live_state_path=tmp_path / "live.json",
+        busy_path=None, disable_cloud=True, use_web=False,
+    )
+    ctrl, paths, orig_bytes = _make_ctrl(tmp_path / "isp_files")
+    eng._ai_isp_file_ctrl = ctrl
+    return eng, paths, orig_bytes
+
+
+class _FakeEnricher:
+    def __init__(self):
+        self.reloads = 0
+        self.available = True
+
+    def reload_models(self):
+        self.reloads += 1
+        return {"ok": True, "available": True, "init_error": "", "labels": []}
+
+
+# ---------------- Pure helpers & file controller ----------------
+
+def test_normalize_ai_isp_mode_aliases():
+    assert normalize_ai_isp_mode("on") == "on"
+    assert normalize_ai_isp_mode("OFF") == "off"
+    assert normalize_ai_isp_mode("自动") == "auto"
+    assert normalize_ai_isp_mode(True) == "on"
+    assert normalize_ai_isp_mode(False) == "off"
+    assert normalize_ai_isp_mode("turbo") is None
+    assert normalize_ai_isp_mode(None) is None
+
+
+def test_ini_and_kv_setters_preserve_layout_and_are_idempotent():
+    out = set_ini_bool_key(INI_TEXT, "bAiIspEnable", 1)
+    assert "bAiIspEnable = 1" in out and "bAiIspEnable = 0" not in out
+    assert "enCompressMode = 2 ; comment stays" in out and "bEnable = 1" in out
+    assert set_ini_bool_key(out, "bAiIspEnable", 1) == out
+    assert set_ini_bool_key(out, "bAiIspEnable", 0) == INI_TEXT
+
+    no_key = "[pipe]\nnWidth = 1\n"
+    added = set_ini_bool_key(no_key, "bAiIspEnable", 1)
+    assert "[pipe]\nbAiIspEnable = 1\nnWidth = 1\n" == added
+
+    kv = set_kv_conf_line(CFG_TEXT, "maix_npu_ai_isp", "1")
+    assert "maix_npu_ai_isp=1" in kv and "other_key=keep" in kv
+    assert set_kv_conf_line(kv, "maix_npu_ai_isp", "1") == kv
+
+
+def test_file_controller_byte_exact_restore(tmp_path):
+    ctrl, paths, orig_bytes = _make_ctrl(tmp_path)
+    orig_shas = [_sha(b) for b in orig_bytes]
+
+    ctrl.apply_enabled(True)
+    assert "bAiIspEnable = 1" in paths[0].read_text()
+    assert "bAiIspEnable = 1" in paths[1].read_text()
+    assert "maix_npu_ai_isp=1" in paths[2].read_text()
+    # Repeated ON is idempotent (no file rewrites)
+    assert ctrl.apply_enabled(True)["changed_files"] == []
+
+    # Repeated OFF->ON cycles never drift bytes on restore
+    ctrl.apply_enabled(False)
+    assert "bAiIspEnable = 0" in paths[0].read_text()
+    assert "maix_npu_ai_isp=0" in paths[2].read_text()
+    ctrl.restore_baseline()
+    assert [_sha(p.read_bytes()) for p in paths] == orig_shas
+
+
+# ---------------- Tool & supervisor validation/guardrails ----------------
+
+def test_tune_sampling_tool_accepts_ai_isp_and_rejects_invalid():
+    assert validate_and_clamp("tune_sampling", {"ai_isp": "on"}) == {"ai_isp": "on"}
+    assert validate_and_clamp("tune_sampling", {"ai_isp": True}) == {"ai_isp": "on"}
+    assert validate_and_clamp("tune_sampling", {"ai_isp": False}) == {"ai_isp": "off"}
+    assert validate_and_clamp("tune_sampling", {"ai_isp": "自动"}) == {"ai_isp": "auto"}
+    v = validate_and_clamp("tune_sampling", {"ai_isp": "off", "sample_interval_s": 4.0, "vlm_interval_s": 2.0})
+    assert v == {"ai_isp": "off", "sample_interval_s": 4.0, "vlm_interval_s": 4.0}
+
+    with pytest.raises(ToolArgumentError):
+        validate_and_clamp("tune_sampling", {"ai_isp": "turbo"})
+    with pytest.raises(ToolArgumentError):
+        validate_and_clamp("tune_sampling", {"ai_isp": "on"}, caller="harness_voice")
+
+    got = {}
+    from board.src.agent_tools import ToolContext
+
+    ctx = ToolContext(
+        live_status_fn=lambda: {}, recent_ads_fn=lambda n: {}, ad_detail_fn=lambda a: {},
+        compare_ads_fn=lambda m, c: {}, build_report_fn=lambda m: {},
+        tune_sampling_fn=lambda p: got.update(p) or {"ok": True},
+    )
+    execute_tool("tune_sampling", {"ai_isp": "on"}, ctx)
+    assert got == {"ai_isp": "on"}
+
+
+def test_supervisor_parse_ai_isp_and_prompt_context():
+    d = parse_supervisor_decision('{"action":"tune","ai_isp":"on","reason_zh":"环境暗噪点多","confidence":0.9}')
+    assert d["action"] == "tune" and d["ai_isp"] == "on"
+    d2 = parse_supervisor_decision('{"action":"none","ai_isp":"auto","reason_zh":"交给自动","confidence":0.8}')
+    assert d2["action"] == "tune" and d2["ai_isp"] == "auto"
+    d3 = parse_supervisor_decision('{"action":"none","reason_zh":"保持","confidence":0.9}')
+    assert d3["action"] == "none" and d3["ai_isp"] is None
+
+    prompt = build_supervisor_user_prompt({"label": "w", "seconds_buckets": 5}, {"ai_isp": "auto", "ai_isp_active": True, "exposure_ms": 60.0, "ambient_luma": 131.0})
+    assert "AI ISP" in prompt and "60.0ms" in prompt
+
+
+def test_plan_guarded_action_ai_isp_independent_cooldowns():
+    base = dict(
+        current_profile="normal", cur_sample_s=5.0, cur_vlm_s=5.0, cur_dwell_s=10.0,
+        tune_cooldown_s=60.0, switch_cooldown_s=60.0, min_confidence=0.55,
+        ai_isp_cooldown_s=300.0,
+    )
+    now = 10000.0
+
+    # ai_isp-only tune produces ONLY ai_isp in tool_args (no fake freq fields, no profile flip)
+    p = plan_guarded_action(
+        {"action": "tune", "ai_isp": "on", "confidence": 0.9, "reason_zh": "暗光增强"},
+        **base, cur_ai_isp="auto", now_mono=now, last_tune_mono=-1e9, last_switch_mono=-1e9,
+    )
+    assert p["action"] == "tune" and p["tool_args"] == {"ai_isp": "on"}
+
+    # same value collapses to none
+    p_same = plan_guarded_action(
+        {"action": "tune", "ai_isp": "on", "confidence": 0.9, "reason_zh": "一样"},
+        **base, cur_ai_isp="on", now_mono=now, last_tune_mono=-1e9, last_switch_mono=-1e9,
+    )
+    assert p_same["action"] == "none"
+
+    # ai_isp in its 300s cooldown is stripped; numeric freq (cooldown passed) still applies
+    p_mix = plan_guarded_action(
+        {"action": "tune", "ai_isp": "off", "sample_interval_s": 3.0, "confidence": 0.9, "reason_zh": "调频顺带关"},
+        **base, cur_ai_isp="on", now_mono=now, last_tune_mono=now - 200, last_ai_isp_mono=now - 50, last_switch_mono=-1e9,
+    )
+    assert p_mix["action"] == "tune" and "ai_isp" not in p_mix["tool_args"]
+    assert p_mix["tool_args"]["sample_interval_s"] == 3.0
+
+    # freq in cooldown + ai_isp ready -> strips freq and applies ai_isp only
+    p_mix2 = plan_guarded_action(
+        {"action": "tune", "ai_isp": "off", "sample_interval_s": 3.0, "confidence": 0.9, "reason_zh": "暗光关增强"},
+        **base, cur_ai_isp="on", now_mono=now, last_tune_mono=now - 10, last_ai_isp_mono=-1e9, last_switch_mono=-1e9,
+    )
+    assert p_mix2["action"] == "tune" and p_mix2["tool_args"] == {"ai_isp": "off"}
+    assert any("仅调整 AI ISP" in n for n in p_mix2["guard_notes"])
+
+    # ai_isp cooldown alone blocks when nothing else to do
+    p_blk = plan_guarded_action(
+        {"action": "tune", "ai_isp": "off", "confidence": 0.9, "reason_zh": "冷却中"},
+        **base, cur_ai_isp="on", now_mono=now, last_tune_mono=-1e9, last_ai_isp_mono=now - 50, last_switch_mono=-1e9,
+    )
+    assert p_blk["action"] == "none"
+
+    # manual override blocks ai_isp tuning
+    p_mo = plan_guarded_action(
+        {"action": "tune", "ai_isp": "on", "confidence": 0.9, "reason_zh": "手动期"},
+        **base, cur_ai_isp="off", manual_override_until_mono=now + 60, now_mono=now,
+        last_tune_mono=-1e9, last_switch_mono=-1e9,
+    )
+    assert p_mo["action"] == "none" and "人工手动接管" in p_mo["guard_notes"][0]
+
+
+def test_supervisor_step_tracks_ai_isp_cooldown_separately():
+    sup = AgentSupervisor(settings={"supervisor": {"ai_isp_cooldown_s": 300.0, "tune_cooldown_s": 60.0}})
+    calls = []
+
+    def fake_llm(msgs):
+        return '{"action":"tune","ai_isp":"on","reason_zh":"弱光噪点大","confidence":0.92}', 300.0
+
+    def fake_tool(name, args, src):
+        calls.append((name, args, src))
+        return {"ok": True, "ai_isp": "on", "ai_isp_active": True}
+
+    ctx = {"profile": "normal", "sample_interval_s": 5.0, "vlm_interval_s": 5.0, "dwell_s": 10.0, "ai_isp": "auto"}
+    e1 = sup.execute_step(summary={}, ctx=ctx, llm_fn=fake_llm, tool_exec_fn=fake_tool, now_mono=1000.0)
+    assert e1["executed_action"] and calls == [("tune_sampling", {"ai_isp": "on"}, "supervisor")]
+    assert sup.last_ai_isp_mono == 1000.0 and sup.last_tune_mono == -1e9
+
+    # Second proposal right after (ai_isp still on) collapses to none
+    e2 = sup.execute_step(summary={}, ctx=ctx, llm_fn=fake_llm, tool_exec_fn=fake_tool, now_mono=1100.0)
+    assert e2["action"] == "none" and len(calls) == 1
+
+
+# ---------------- RuntimeEngine integration ----------------
+
+def test_engine_default_auto_and_manual_tune_does_not_flip_profile(tmp_path):
+    eng, paths, orig = _make_engine(tmp_path)
+    assert eng.ai_isp_mode == "auto" and eng.ai_isp_active is False
+    eng.enricher = _FakeEnricher()
+    eng.ai_isp_cooldown_s = 0.0
+
+    # ai_isp-only tune keeps profile normal and switches pipeline synchronously (loop not running)
+    r = eng._tool_tune_sampling({"ai_isp": "on"}, source="supervisor")
+    assert r["ok"] and r["ai_isp"] == "on" and r["ai_isp_active"] is True and r["changed"] is True
+    assert eng.profile == "normal"
+    assert "bAiIspEnable = 1" in paths[0].read_text() and "maix_npu_ai_isp=1" in paths[2].read_text()
+    assert eng.enricher.reloads == 1
+
+    # Same target again -> no restart
+    r_same = eng._tool_tune_sampling({"ai_isp": "on"}, source="supervisor")
+    assert r_same["ok"] and r_same["changed"] is False and eng.enricher.reloads == 1
+
+    # Switch off restores clean files
+    r_off = eng._tool_tune_sampling({"ai_isp": "off"}, source="supervisor")
+    assert r_off["ok"] and r_off["ai_isp_active"] is False and eng.enricher.reloads == 2
+    assert "bAiIspEnable = 0" in paths[0].read_text() and "maix_npu_ai_isp=0" in paths[2].read_text()
+
+    # Cooldown enforced by engine request guard
+    eng.ai_isp_cooldown_s = 300.0
+    r_cd = eng.request_ai_isp(True, reason="too soon")
+    assert r_cd["ok"] is False and "冷却" in r_cd["error"]
+
+    # set_ai_isp web control routes through validated tool
+    eng.ai_isp_cooldown_s = 0.0
+    r_web = eng._control_web({"action": "set_ai_isp", "mode": "on"})
+    assert r_web["ok"] and eng.ai_isp_active is True
+
+
+def test_engine_main_loop_queued_switch_and_rollback(tmp_path):
+    eng, paths, orig = _make_engine(tmp_path)
+    eng.ai_isp_cooldown_s = 0.0
+    eng.enricher = _FakeEnricher()
+
+    # Simulate running main loop: request from worker thread, serviced on main thread
+    eng._main_loop_running = True
+    box = {}
+
+    def worker():
+        box["r"] = eng.request_ai_isp(True, reason="worker thread", source="supervisor")
+
+    t = threading.Thread(target=worker)
+    t.start()
+    deadline = time.time() + 2.0
+    while eng._ai_isp_pending_req is None and time.time() < deadline:
+        time.sleep(0.01)
+    assert eng._ai_isp_pending_req is not None
+    eng._service_ai_isp_requests()
+    t.join(timeout=2.0)
+    assert box["r"]["ok"] and box["r"]["ai_isp_active"] is True and eng.ai_isp_active is True
+
+    # Inject one-shot failure on next camera open -> must roll back cleanly to prev_active (False)
+    orig_open = eng.vision.open
+    fails_left = {"n": 1}
+
+    def flaky_open():
+        if fails_left["n"] > 0:
+            fails_left["n"] -= 1
+            raise RuntimeError("simulated one-shot camera init failure")
+        orig_open()
+
+    prev_before_fail = eng.ai_isp_active
+    eng.vision.open = flaky_open
+    r_fail = eng._do_ai_isp_switch(not prev_before_fail, reason="will fail once")
+    assert r_fail["ok"] is False and "已回滚" in r_fail["error"]
+    assert eng.ai_isp_active == prev_before_fail and eng.vision.closed is False
+
+    # Clean synchronous off works again after restoring open
+    eng.vision.open = orig_open
+    eng.ai_isp_cooldown_s = 0.0
+    r_ok = eng._do_ai_isp_switch(False, reason="recover")
+    assert r_ok["ok"] and r_ok["ai_isp_active"] is False
+
+
+class _ExpVisionAdapter(FakeVisionAdapter):
+    def __init__(self):
+        super().__init__()
+        self.exp_us = 10000.0
+        self.aisp = False
+        self.isp_states = []
+
+    def open(self):
+        super().open()
+        # Real camera applies config files when opened; fake adapter reads the ctrl marker
+        self.aisp = self._next_aisp
+        self.isp_states.append(self.aisp)
+
+    def get_exposure_us(self):
+        return self.exp_us
+
+    def is_aiisp_running(self):
+        return self.aisp
+
+
+def test_auto_mode_uses_exposure_primary_not_ae_brightened_luma(tmp_path):
+    eng, paths, orig = _make_engine(tmp_path, auto_hold_s=10.0, cooldown_s=120.0)
+    v = _ExpVisionAdapter()
+    v._next_aisp = False
+    eng.vision = v
+    eng.enricher = _FakeEnricher()
+    eng._ai_isp_last_switch_mono = -1e9
+
+    # Monkeypatch generic reopen to use ctrl target for fake camera
+    ctrl = eng._ai_isp_file_ctrl
+    orig_apply = ctrl.apply_enabled
+
+    def apply_and_mark(enabled):
+        v._next_aisp = bool(enabled)
+        return orig_apply(enabled)
+
+    ctrl.apply_enabled = apply_and_mark  # type: ignore[method-assign]
+
+    # Dim room: exposure 60ms; even though fake frame bytes are bright (AE boosted to luma 200!), auto must turn ON
+    import numpy as np
+
+    bright_bytes = np.full((640 * 480 * 3,), 200, dtype=np.uint8).tobytes()
+
+    class _BrightFakeFrame:
+        def width(self): return 640
+        def height(self): return 480
+        def to_bytes(self): return bright_bytes
+
+    v.exp_us = 60000.0
+    eng.latest_frame = _BrightFakeFrame()
+    t = 1000.0
+    # Hold dark condition for ~10s (still under auto_hold_s=10 boundary on first tick accumulation)
+    for _ in range(5):
+        eng._service_ai_isp_auto(t)
+        t += 2.0
+    assert eng.ai_isp_active is False  # not held long enough yet
+
+    for _ in range(4):
+        eng._service_ai_isp_auto(t)
+        t += 2.0
+    assert eng.ai_isp_active is True, "sustained 60ms exposure should trigger auto AI ISP ON despite bright AE luma"
+    assert v.aisp is True
+
+    # Hysteresis middle band (28ms, between 22ms off and 35ms on) for a long time -> must NOT switch off
+    v.exp_us = 28000.0
+    for _ in range(20):
+        eng._service_ai_isp_auto(t)
+        t += 2.0
+    assert eng.ai_isp_active is True
+
+    # Cooldown check: bright light arrives (10ms) before engine cooldown -> stays on until cooldown passes
+    v.exp_us = 10000.0
+    for _ in range(10):
+        eng._service_ai_isp_auto(t)
+        t += 2.0
+    assert eng.ai_isp_active is True  # within 120s engine cooldown
+
+    t += 120.0  # advance past cooldown, hold bright sustained
+    for _ in range(12):
+        eng._service_ai_isp_auto(t)
+        t += 2.0
+    assert eng.ai_isp_active is False, "sustained bright light (10ms exposure) after cooldown should turn AI ISP OFF"
+
+
+def test_run_exit_restores_original_config_bytes(tmp_path):
+    eng, paths, orig_bytes = _make_engine(tmp_path, mode="on", auto_hold_s=30.0)
+    orig_shas = [_sha(b) for b in orig_bytes]
+    # Short 1.5s real run on fakes (mode on applies ini=1 at startup, restores baseline on exit)
+    s = eng.settings
+    eng.run_seconds = 1.5
+    summary = eng.run()
+    assert summary is not None
+    assert [_sha(p.read_bytes()) for p in paths] == orig_shas
+
+
+def test_supervisor_tool_exec_routes_ai_isp_through_guarded_tool(tmp_path):
+    eng, paths, _ = _make_engine(tmp_path, mode="off")
+    eng.ai_isp_cooldown_s = 0.0
+    eng.enricher = _FakeEnricher()
+    r = eng._supervisor_tool_exec("tune_sampling", {"ai_isp": "on"}, source="supervisor")
+    assert r["ok"] and r["ai_isp"] == "on" and r["ai_isp_active"] is True
+    assert eng.ai_isp_mode == "on" and eng.ai_isp_active is True
+    # Invalid ai_isp rejected by validate_and_clamp before touching pipeline
+    with pytest.raises(ToolArgumentError):
+        eng._supervisor_tool_exec("tune_sampling", {"ai_isp": "invalid_mode"}, source="supervisor")
+    assert eng.ai_isp_active is True
