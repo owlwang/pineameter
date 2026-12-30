@@ -95,7 +95,7 @@ python3 scripts/host_control.py serve --host 127.0.0.1 --port 8890
   4. 浏览器打开页面后，若接口返回 401 会提示输入访问令牌并保存在浏览器 localStorage；也可直接访问 `http://<板子IP>:8790/?token=<令牌>`。所有 `/api/*` 请求需要 `Authorization: Bearer <令牌>`（`<img>` 图片请求自动改用 `?token=`）；仅公开健康检查 `/api/health` 供设备发现使用。
 - **上位机 Web 后台**：默认只绑 `127.0.0.1`。通过它启动板端 App 时，会通过板端 tmpfs override 自动生成一次性随机令牌并让板端 Web 绑定 `0.0.0.0`，由上位机 Web 后台携带令牌代理访问，无需手工配置。若用 `python3 scripts/host_control.py serve --host 0.0.0.0` 把上位机 Web 后台暴露到局域网，必须同时提供 `--auth-token <令牌>`（或环境变量 `PINEAMETER_HOST_TOKEN`，≥16 字符），否则拒绝启动；上位机 Web 后台 API 同样校验令牌（页面 401 时会提示输入）。
 
-### 3.5 本地跑通云同步 MVP（模拟设备）
+### 3.5 本地跑通云同步（模拟设备）
 
 ```bash
 # 不需要板子：自动启动临时中心服务并模拟一台设备完成注册/心跳/批量上传/增量同步
@@ -105,7 +105,7 @@ python3 scripts/simulate_sync.py
 python3 server/center_server.py serve --host 127.0.0.1 --port 8787 --data-dir server/data --admin-token 'change-me-strong-token'
 ```
 
-板端启用云同步时，在本地 `settings.local.json` 增加 `cloud` 配置（默认 `enabled: false`），或设置环境变量 `PINEAMETER_CLOUD_BASE_URL` / `PINEAMETER_DEVICE_ID` / `PINEAMETER_DEVICE_SECRET`。真机接入用 `scripts/cloud_onboard.py` 注册并写配置，再在 Mac 上用 `scripts/verify_cloud_sync.py` 轮询验证心跳与批次入库；完整 API、安全、重试语义和上板步骤见 [CLOUD_SYNC_MVP.md](CLOUD_SYNC_MVP.md)。
+板端启用云同步时，在本地 `settings.local.json` 增加 `cloud` 配置（默认 `enabled: false`），或设置环境变量 `PINEAMETER_CLOUD_BASE_URL` / `PINEAMETER_DEVICE_ID` / `PINEAMETER_DEVICE_SECRET`。真机接入用 `scripts/cloud_onboard.py` 注册并写配置，再在 Mac 上用 `scripts/verify_cloud_sync.py` 轮询验证心跳与批次入库；完整 API、安全、重试语义和上板步骤见 [云同步与中心服务文档](CLOUD_SYNC_MVP.md)。
 
 ## 4. 首次使用建议流程
 

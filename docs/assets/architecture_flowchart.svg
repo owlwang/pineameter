@@ -65,9 +65,9 @@
 <text x="1365.0" y="377.4" text-anchor="middle" font-size="17" font-weight="700" fill="#111827">上位机 Web 后台（8890）</text>
 <text x="1365.0" y="401.4" text-anchor="middle" font-size="14" font-weight="400" fill="#475569">建档 · 标定 · 问答 · 回放</text>
 <rect x="1220" y="490" width="290" height="108" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.6"/>
-<text x="1365.0" y="535.4" text-anchor="middle" font-size="17" font-weight="700" fill="#111827">中心服务 MVP（8787）</text>
+<text x="1365.0" y="535.4" text-anchor="middle" font-size="17" font-weight="700" fill="#111827">中心服务（8787）</text>
 <text x="1365.0" y="559.4" text-anchor="middle" font-size="14" font-weight="400" fill="#334155">家庭设备台账 · 配对注册</text>
-<text x="1365.0" y="579.4" text-anchor="middle" font-size="14" font-weight="400" fill="#475569">心跳与幂等批次入库</text>
+<text x="1365.0" y="579.4" text-anchor="middle" font-size="14" font-weight="400" fill="#475569">幂等批次 · 过载背压</text>
 <path d="M 190 180 L 270 180" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>
 <path d="M 190 432 L 270 432" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>
 <path d="M 540 150 L 610 150" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>
