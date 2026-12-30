@@ -2154,6 +2154,10 @@ class RuntimeEngine:
                             lag_seconds=cloud_cfg["lag_seconds"],
                             timeout_s=cloud_cfg["timeout_s"],
                             app_version=cloud_cfg["app_version"],
+                            max_backoff_s=cloud_cfg["max_backoff_s"],
+                            jitter_ratio=cloud_cfg["jitter_ratio"],
+                            max_batches_per_cycle=cloud_cfg["max_batches_per_cycle"],
+                            sync_time_budget_s=cloud_cfg["sync_time_budget_s"],
                         )
                         self.cloud_thread = threading.Thread(target=self.cloud_agent.run_forever, args=(self.stop_event,), name="cloud-sync", daemon=True)
                         self.cloud_thread.start()

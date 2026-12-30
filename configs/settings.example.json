@@ -103,7 +103,11 @@
     "heartbeat_interval_s": 60,
     "sync_interval_s": 600,
     "batch_max_rows": 500,
-    "lag_seconds": 30
+    "lag_seconds": 30,
+    "max_backoff_s": 300,
+    "jitter_ratio": 0.2,
+    "max_batches_per_cycle": 20,
+    "sync_time_budget_s": 20
   },
   "storage": {
     "db_path": "/root/tv_ratings/data/ratings.db",

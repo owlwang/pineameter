@@ -27,9 +27,26 @@ from urllib import error as urlerror
 from urllib import request as urlrequest
 
 
-def fetch_overview(base_url: str, admin_token: str, timeout: float = 10.0) -> dict[str, Any]:
+def fetch_overview(
+    base_url: str,
+    admin_token: str,
+    timeout: float = 10.0,
+    *,
+    device_id: str | None = None,
+    device_uid: str | None = None,
+) -> dict[str, Any]:
+    from urllib.parse import urlencode
+
+    qs: dict[str, str] = {}
+    if device_id:
+        qs["device_id"] = device_id
+    elif device_uid:
+        qs["device_uid"] = device_uid
+    url = base_url.rstrip("/") + "/api/admin/overview"
+    if qs:
+        url += "?" + urlencode(qs)
     req = urlrequest.Request(
-        base_url.rstrip("/") + "/api/admin/overview",
+        url,
         headers={"X-Admin-Token": admin_token, "Accept": "application/json"},
         method="GET",
     )
@@ -107,7 +124,12 @@ def main(argv: list[str] | None = None) -> int:
     last_dev = None
     while True:
         try:
-            ov = fetch_overview(args.base_url, token)
+            ov = fetch_overview(
+                args.base_url,
+                token,
+                device_id=args.device_id,
+                device_uid=args.device_uid,
+            )
         except Exception as exc:
             last_detail = f"center unreachable: {exc}"
             print(f"[WAIT] {last_detail}", flush=True)

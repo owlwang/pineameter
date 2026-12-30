@@ -18,6 +18,7 @@ import argparse
 import gzip
 import json
 from pathlib import Path
+import random
 import sqlite3
 import sys
 import threading
@@ -43,9 +44,10 @@ CREATE TABLE IF NOT EXISTS cloud_sync_pending (
 
 
 class CloudSyncError(RuntimeError):
-    def __init__(self, message: str, status: int | None = None):
+    def __init__(self, message: str, status: int | None = None, retry_after_s: float | None = None):
         super().__init__(message)
         self.status = status
+        self.retry_after_s = retry_after_s
 
 
 def load_cloud_config(settings: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -69,6 +71,10 @@ def load_cloud_config(settings: Mapping[str, Any] | None) -> dict[str, Any]:
         "lag_seconds": int(cfg.get("lag_seconds", 30) or 0),
         "timeout_s": float(cfg.get("timeout_s", 10) or 10),
         "app_version": str(cfg.get("app_version") or "0.1.0"),
+        "max_backoff_s": float(cfg.get("max_backoff_s", 300) or 300),
+        "jitter_ratio": float(cfg.get("jitter_ratio", 0.2) if cfg.get("jitter_ratio") is not None else 0.2),
+        "max_batches_per_cycle": int(cfg.get("max_batches_per_cycle", 20) or 20),
+        "sync_time_budget_s": float(cfg.get("sync_time_budget_s", 20) or 20),
     }
 
 
@@ -86,6 +92,10 @@ class CloudSyncAgent:
         lag_seconds: int = 30,
         timeout_s: float = 10.0,
         app_version: str = "0.1.0",
+        max_batches_per_cycle: int = 20,
+        max_backoff_s: float = 300.0,
+        jitter_ratio: float = 0.2,
+        sync_time_budget_s: float = 20.0,
         now_fn=time.time,
     ) -> None:
         self.db_path = Path(db_path)
@@ -98,6 +108,11 @@ class CloudSyncAgent:
         self.lag_seconds = max(0, int(lag_seconds))
         self.timeout_s = max(1.0, float(timeout_s))
         self.app_version = str(app_version)
+        self.max_batches_per_cycle = max(1, int(max_batches_per_cycle))
+        self.max_backoff_s = max(10.0, float(max_backoff_s))
+        self.jitter_ratio = max(0.0, float(jitter_ratio))
+        self.sync_time_budget_s = max(1.0, float(sync_time_budget_s))
+        self.config_version = 0
         self._now = now_fn
         self.commands: list[dict[str, Any]] = []
         self.last_error: str = ""
@@ -190,7 +205,14 @@ class CloudSyncAgent:
                 detail = exc.read(1024).decode("utf-8", errors="ignore")
             except Exception:
                 pass
-            raise CloudSyncError(f"HTTP {exc.code}: {detail[:200]}", status=exc.code) from None
+            retry_after = None
+            try:
+                ra = exc.headers.get("Retry-After") if exc.headers else None
+                if ra is not None:
+                    retry_after = max(0.0, float(str(ra).strip()))
+            except (TypeError, ValueError):
+                retry_after = None
+            raise CloudSyncError(f"HTTP {exc.code}: {detail[:200]}", status=exc.code, retry_after_s=retry_after) from None
         except CloudSyncError:
             raise
         except Exception as exc:
@@ -327,13 +349,57 @@ class CloudSyncAgent:
             stats["pending_error"] = type(exc).__name__
         resp = self._post(
             "/v1/device/heartbeat",
-            {"app_version": self.app_version, "stats": stats},
+            {"app_version": self.app_version, "stats": stats, "config_version": self.config_version},
             gzip_body=False,
         )
         cmds = resp.get("commands")
         if isinstance(cmds, list):
             self.commands = [c for c in cmds if isinstance(c, dict)]
+        cfg = resp.get("config")
+        if isinstance(cfg, dict):
+            self._apply_server_config(cfg)
+        elif "config_version" in resp:
+            try:
+                self.config_version = int(resp["config_version"])
+            except (TypeError, ValueError):
+                pass
         return resp
+
+    def _apply_server_config(self, cfg: Mapping[str, Any]) -> None:
+        """Apply server-pushed runtime intervals with strict bounds; never touch base_url or secrets."""
+        pairs = [
+            ("heartbeat_interval_s", float, 5.0, 3600.0),
+            ("sync_interval_s", float, 10.0, 86400.0),
+            ("batch_max_rows", int, 10, 2000),
+            ("lag_seconds", int, 0, 600),
+        ]
+        for key, cast, lo, hi in pairs:
+            if key not in cfg:
+                continue
+            try:
+                val = cast(cfg[key])
+            except (TypeError, ValueError):
+                continue
+            setattr(self, key, max(lo, min(hi, val)))
+        if "config_version" in cfg:
+            try:
+                self.config_version = int(cfg["config_version"])
+            except (TypeError, ValueError):
+                pass
+
+    def _interval_with_jitter(self, base_s: float) -> float:
+        r = max(0.0, min(0.9, self.jitter_ratio))
+        if r == 0:
+            return float(base_s)
+        return max(0.5, float(base_s) * random.uniform(1.0 - r, 1.0 + r))
+
+    def _backoff_seconds(self, base_s: float, failures: int, retry_after_s: float | None = None) -> float:
+        exp = min(max(0, int(failures) - 1), 6)
+        delay = min(self.max_backoff_s, max(1.0, float(base_s)) * (2 ** exp))
+        delay = self._interval_with_jitter(delay)
+        if retry_after_s is not None and retry_after_s > 0:
+            delay = max(delay, float(retry_after_s))
+        return max(1.0, delay)
 
     def sync_once(self, *, max_batches: int = 5, now_ms: int | None = None) -> dict[str, Any]:
         """Run one heartbeat + up to max_batches uploads."""
@@ -356,33 +422,55 @@ class CloudSyncAgent:
         return result
 
     def run_forever(self, stop_event: threading.Event) -> None:
-        """Board background loop: heartbeat on its own cadence, sync separately."""
-        next_heartbeat = 0.0
-        next_sync = 0.0
+        """Board background loop: jittered cadence, exponential backoff, Retry-After, non-starving heartbeat."""
+        start_m = time.monotonic()
+        next_heartbeat = start_m + random.uniform(0.0, min(1.5, self.heartbeat_interval_s * 0.05)) if self.jitter_ratio > 0 else start_m
+        next_sync = start_m + random.uniform(0.05, min(1.5, self.sync_interval_s * 0.05)) if self.jitter_ratio > 0 else start_m
+        hb_failures = 0
+        sync_failures = 0
         while not stop_event.is_set():
-            now_mono = time.monotonic()
-            if now_mono >= next_heartbeat:
+            now_m = time.monotonic()
+            if now_m >= next_heartbeat:
                 try:
                     self.heartbeat()
                     self.last_error = ""
+                    hb_failures = 0
+                    next_heartbeat = now_m + self._interval_with_jitter(self.heartbeat_interval_s)
                 except Exception as exc:
+                    hb_failures += 1
                     self.last_error = f"{type(exc).__name__}: {exc}"
-                next_heartbeat = now_mono + self.heartbeat_interval_s
-            if now_mono >= next_sync:
+                    ra = exc.retry_after_s if isinstance(exc, CloudSyncError) else None
+                    next_heartbeat = now_m + self._backoff_seconds(self.heartbeat_interval_s, hb_failures, ra)
+            now_m = time.monotonic()
+            if now_m >= next_sync and not stop_event.is_set():
+                cycle_deadline = now_m + min(self.sync_time_budget_s, max(1.0, (next_heartbeat - now_m) - 0.2))
+                sent = 0
+                hit_budget = False
                 try:
-                    while True:
+                    while sent < self.max_batches_per_cycle and time.monotonic() < cycle_deadline and time.monotonic() < next_heartbeat:
+                        if stop_event.is_set():
+                            break
                         collected = self.collect_batch()
                         if collected is None:
                             break
                         payload, cursors = collected
                         self.push_batch(payload, cursors)
+                        sent += 1
+                    else:
+                        hit_budget = True
                     self.last_error = ""
+                    sync_failures = 0
+                    base_next = 2.0 if hit_budget else self.sync_interval_s
+                    next_sync = time.monotonic() + self._interval_with_jitter(base_next)
                 except Exception as exc:
+                    sync_failures += 1
                     self.last_error = f"{type(exc).__name__}: {exc}"
-                next_sync = now_mono + self.sync_interval_s
-            wait_s = max(1.0, min(5.0, min(next_heartbeat, next_sync) - time.monotonic()))
-            if stop_event.wait(wait_s):
-                break
+                    ra = exc.retry_after_s if isinstance(exc, CloudSyncError) else None
+                    # On offline/network failure retry sooner than a long steady-state sync_interval_s (e.g. 600s).
+                    base = min(self.sync_interval_s, 30.0)
+                    next_sync = time.monotonic() + self._backoff_seconds(base, sync_failures, ra)
+            wait_s = min(2.0, max(0.2, min(next_heartbeat, next_sync) - time.monotonic()))
+            stop_event.wait(wait_s)
 
 
 def main(argv: list[str] | None = None) -> int:
