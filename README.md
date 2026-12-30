@@ -33,7 +33,7 @@
 |---|---|
 | **硬件参与，模型贡献明确** | • 硬件：松果 CAM（内置 NPU）常驻运行姿态、人脸、表情、单目深度与本地成员特征比对模型，脱离电脑也能独立采集。<br>• 模型贡献可量化：`MiniCPM-V` 复核标签直接参与融合判定；离线同输入回放示例窗口中，姿势明确占比从 `0%` 提升到 `63.37%`，表情明确占比从 `27.23%` 提升到 `71.78%`（回放对比口径，非全环境固定准确率）；另做过 10 对真机拼图 `1B` 与 `35B-A3B` 的小样本延迟/明确率对比。 |
 | **场景具体，结果可验证** | • 场景：家庭客厅看电视——传统调研靠人按键容易漏记，Kinect＋电脑方案贵且重，普通观众只想知道「家里人在看哪个台、有没有认真看」。<br>• 结果可核对：正在收看频道、在场人数、面向屏幕（严格 `tv` 口径，区分 `tv_estimated`）、姿势、表情、观看距离六类数据按秒写入 SQLite（`viewer_seconds` 等表），支持导出 CSV / JSON；频道切换需连续 2 次命中确认，防止瞬时误切。 |
-| **过程可查，材料可复现** | • 仓库内含板端源码、上位机、中心服务、测试、提示词模板、示例配置、实拍截图与架构流程图；`python3 -m pytest -q` 可离线跑通 **148 项测试**（不需要板子与外网）。<br>• 打包（`scripts/build_bundle.py`）、云同步模拟（`scripts/simulate_sync.py`）、真机注册与验证脚本（`cloud_onboard.py` / `verify_cloud_sync.py`）和运行文档齐全；模型调用写入审计表 `model_calls_audit`，调参动作带中文理由与日志。 |
+| **过程可查，材料可复现** | • 仓库内含板端源码、上位机、中心服务、测试、提示词模板、示例配置、实拍截图与架构流程图；`python3 -m pytest -q` 可离线跑通 **164 项测试**（不需要板子与外网）。<br>• 打包（`scripts/build_bundle.py`）、云同步模拟（`scripts/simulate_sync.py`）、真机注册与验证脚本（`cloud_onboard.py` / `verify_cloud_sync.py`）和运行文档齐全；模型调用写入审计表 `model_calls_audit`，调参动作带中文理由与日志。 |
 | **共同要求：模型输出参与后续行动或结果判断** | • 结果判断：`MiniCPM-V-4.7-1B`（及可选 `35B-A3B`）输出的姿势/视线/表情标签直接进入 `fusion.py` 融合与最终秒级指标。<br>• 后续行动：`MiniCPM5-2B` 的调频决策在安全护栏内实际改写本地几何采样间隔（2~15s）、VLM 复核间隔（3~30s）与首次驻留门槛；工具问答通过 `agent_tools.py` 实际执行查询指标、切档位、导出报告等操作，决策直接落到执行动作上。 |
 
 ### 正式评审四个维度与本项目实现对应
@@ -41,7 +41,7 @@
 | 官方评审维度 | 本项目对应的实现与证据 |
 |---|---|
 | **模型相关性** | • 视觉语义理解交给 `MiniCPM-V-4.7-1B`（日常主力，`model_fast`）与 `MiniCPM-V-4.7-35B-A3B`（精细复核/难例兜底，`model_quality`），补足本地 NPU 小模型对侧脸、复杂表情与视线朝向判断不准的问题。<br>• 决策与执行交给 `MiniCPM5-2B`（`agent.model_fast`）：承担主动测量大脑（动态调频）与工具调用问答/报告生成，模型输出直接决定采集节奏或触发工具执行。<br>• 端侧 NPU 小模型负责低延迟骨架/人脸/深度几何打底，与 MiniCPM 语义理解和大脑决策分层配合。 |
-| **案例成熟度与质量** | • 已上松果真板连续运行：板载 2.4 寸触控客户端、局域网 Web 与上位机 Web 后台三端可用，包含成员录入（特征只存本地 0600）、卷尺距离标定、CSV/JSON 导出与贡献度回放。<br>• 工程细节完整：声场判活静音门控（盒子不发声，静音时暂停识台）、频道切换防抖、VLM 驻留门控、失败熔断降级回本地规则、断网本地续采。<br>• 多设备云同步 MVP 已完成真机联调：配对注册、心跳、gzip 批量上传，断网 22 秒恢复后用同一 `batch_id` 补传且服务端无重复批次（64 批 / 23,300 条记录对齐，`verify_cloud_sync.py` 校验 PASS）。<br>• 默认安全策略：Web 默认仅绑 `127.0.0.1`，非回环绑定强制 ≥16 字符访问令牌；148 项离线测试通过。 |
+| **案例成熟度与质量** | • 已上松果真板连续运行：板载 2.4 寸触控客户端、局域网 Web 与上位机 Web 后台三端可用，包含成员录入（特征只存本地 0600）、卷尺距离标定、CSV/JSON 导出与贡献度回放。<br>• 工程细节完整：声场判活静音门控（盒子不发声，静音时暂停识台）、频道切换防抖、VLM 驻留门控、失败熔断降级回本地规则、断网本地续采。<br>• 多设备云同步已完成松果真机联调：配对注册、心跳、gzip 批量上传，断网 22 秒恢复后用同一 `batch_id` 补传且服务端无重复批次（64 批 / 23,300 条记录对齐，`verify_cloud_sync.py` 校验 PASS）；中心服务支持几千台设备并发上报（单写者分组提交、有界线程池背压、过载 503+Retry-After、设备暂停/密钥轮换、配置热下发），并做过 3000/5000 台模拟设备并发压测对账。<br>• 默认安全策略：Web 默认仅绑 `127.0.0.1`，非回环绑定强制 ≥16 字符访问令牌；164 项离线测试通过。 |
 | **传播价值** | • 选题贴近家庭日常：一句话能讲清「把每户好几千的 Kinect＋电脑方案压成约 ¥500 级松果盒子，还能自动听出电视在播哪个台、看有没有人在看」。<br>• 投递材料齐全：配套制作了带配音与片尾实机联调段的演示视频、产品汇报 PPT/PDF 与独立图文《用户手册》（作为投稿/群投稿附件提交），仓库内提供实拍截图与数据流图。<br>• 复现与素材干净：离线测试无需硬件即可运行；仓库内不存放真实密钥，演示图片中的人脸已做像素马赛克脱敏。 |
 | **案例创新性** | • 主动测量大脑：让 `MiniCPM5` 根据近期观众与现场统计动态调整采集频率，把「固定节拍采样」升级为「模型按现场变化主动决定采样节奏」，并用 Python 护栏限定边界。<br>• 视听与语义按秒融合：本地骨架/深度/身份比对、MiniCPM 视觉语义、第三方音频指纹频道与声场判活在同一秒桶融合，严格区分「在场」与「面向屏幕看」（`tv` 与 `tv_estimated` 分开统计）。<br>• 隐私优先的多户入户架构：端侧本地自治、断网可测；成员人脸特征与人脸库不出板，云同步只上传结构化秒级指标，支持断网本地持久化批次重试。 |
 
@@ -63,7 +63,7 @@
 
 <img src="docs/assets/center_sync_admin.jpg" alt="中心服务管理页" width="820">
 
-展示家庭与设备台账、最后心跳、批次与累计记录数、最近批次明细和分表行统计。图中设备刚完成断网恢复补传（64 批、23,300 条记录全部到齐；截图时已主动停止板端 App，故状态显示离线）。
+多设备群管理台：顶部实时卡片（在线/离线/暂停数、累计批次与入库行、近 60 秒入库速率、批次 P95、活跃线程），设备表支持关键词/状态/家庭筛选与服务端分页，可直接在网页执行暂停/恢复、下发命令、轮换密钥和全局/家庭采集节奏下发（图中为本地种子示例设备数据）。
 
 ### 板载触控客户端
 
@@ -147,7 +147,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 
-# 2. 运行离线测试（不需要硬件、不访问外网；当前 148 项）
+# 2. 运行离线测试（不需要硬件、不访问外网；当前 164 项）
 python3 -m pytest -q
 
 # 3. 构建板端三文件安装包（main.py + app.yaml + icon.png -> dist/board_app）
@@ -203,11 +203,36 @@ python3 scripts/board_tool.py install   # 需在本人交互式终端输入确�
 
 - **本地参数覆盖**：复制或新建 `configs/settings.local.json`（已 gitignore），通过 `board.src.config.load_settings(override_path=...)` 深度合并覆盖默认配置，例如调整 `audio.silence_rms_threshold` 静音线或 `sampling` 间隔。板端持久配置文件路径为 `/root/tv_ratings/settings.json`。
 
-## 多设备云同步（MVP）
+## 多设备云同步（面向几千台并发上报）
 
-板端 `board/src/cloud_sync.py` 在 `cloud.enabled = true` 时启动后台同步线程，向中心服务 `server/center_server.py`（纯标准库 HTTP + SQLite + 批次文件存储）同步数据。中心服务内置简易管理网页（`/`），提供家庭/成员标签/设备台账、一次性配对码注册、心跳、远程配置查询、命令队列与批次幂等入库。
+板端 `board/src/cloud_sync.py` 在 `cloud.enabled = true` 时启动后台同步线程，向中心服务 `server/center_server.py`（纯 Python 标准库，无额外 pip 依赖）同步数据。中心服务支持几千台设备同时连接与批量上传，内置多设备群管理网页（`/`）、分页筛选 API、配置热下发和 Prometheus `/metrics`。
 
-- **批量重试语义**：新批次生成时先落盘到板端 `cloud_sync_pending` 表（含固定 `batch_id`、压缩前 payload 与游标），**只有收到服务端确认后才推进游标并清除 pending**。请求失败、超时或服务端重启时，下一轮用**同一个 `batch_id`** 重发，中心服务按 `batch_id` 幂等去重。
+### 高并发与安全设计要点
+
+- **单写者分组提交（Group Commit）**：Gzip 解压、JSON 解析与行序列化在有界 HTTP 工作线程池并行完成；SQLite 写事务统一交给一个专用写线程，按窗口/条数合并为一次 `COMMIT`（每个任务用 `SAVEPOINT` 隔离单任务错误），**提交成功后才返回 200**。消除了几千路并发抢 SQLite 写锁的长尾雪崩，同时严格保证未落库不确认。
+- **有界资源与背压**：HTTP 工作池（`--max-workers`）+ 准入信号量（`--max-queue`）打满时**立即返回 `503 + Retry-After`**（不无限开线程、不无限排队）；写队列满/超时同样 503 背压。拒绝时短时排干请求体避免客户端收到 TCP RST。
+- **绝不静默丢行 + 防解压炸弹**：超过单表/整批行数上限直接 413 拒绝（客户端不会推进游标），流式 Gzip 解压带解压后字节硬上限（默认 32MB）。
+- **批量重试语义**：新批次生成时先落盘到板端 `cloud_sync_pending`（固定 `batch_id`、payload 与游标），**只有收到服务端确认后才推进游标并清除 pending**。失败/超时/断网恢复后用**同一个 `batch_id`** 重发，服务端按 `(device_id, batch_id)` 幂等去重（30 路并发重发同一 `batch_id` 全部 200，仅 1 次实际入库）。
+- **客户端防雪崩**：心跳与同步间隔默认带 ±20% 随机抖动；遇到 429/503/5xx 或断网做指数退避并服从服务端 `Retry-After`；单轮上传有时间预算，优先保证心跳。
+- **O(1) 计数与轻量查询**：`device_counters` / `table_counters` 与数据同事务更新，概览页不再全表 `COUNT(*)`；设备列表支持分页、关键词、家庭、在线/暂停状态过滤。
+- **设备群运维能力**：单个或按家庭广播命令（租约超时未 ACK 自动重投、幂等 ACK 与结果回执）；设备暂停/恢复与密钥轮换（密钥只存 SHA-256 哈希）；全局/家庭两级 `heartbeat_interval_s` 等 4 项参数热下发（板端钳制白名单与上下限，不接受改 `base_url`/密钥）；注册防爆破只统计“猜错的配对码”，不误伤同一 NAT 下大量合法装机。
+
+### 几千台模拟压测与对账
+
+```bash
+# 拉起独立子进程跑真实 center_server.py serve，模拟 N 台设备注册/心跳/gzip 上传并做三方对账
+python3 scripts/load_test_sync.py \
+  --devices 3000 --households 150 --batches-per-device 3 --rows-per-batch 30 \
+  --client-concurrency 200 --server-workers 64 --server-queue 1024
+```
+
+本机实测（共享桌面机，压测期间有后台虚拟机高 CPU 负载竞争，数字为保守下限）：
+- **3000 台设备**（9000 批 / 27 万行）与 **5000 台设备**（10000 批 / 25 万行）全部完成注册与并发上传，**入库批次数与记录数 0 丢失**，服务端 `device_counters` / `table_counters` 计数缓存与真实 `COUNT(*)` 完全一致，重复重放 0 新增；
+- 小容量池（`workers=8, queue=16`）被 200 路请求打爆时返回 `503 + Retry-After`，客户端重试后 **200/200 全部补齐且计数精确**。
+
+完整 API、压测报告、参数调优与部署建议见 **[docs/CLOUD_SYNC_MVP.md](docs/CLOUD_SYNC_MVP.md)**。
+
+### 真机接入三步
 
 ### 真机接入三步
 
@@ -240,7 +265,7 @@ python3 scripts/verify_cloud_sync.py \
 - **一次性配对与全量同步**：通过 `cloud_onboard.py` 在真机（MaixCAM2，aarch64）完成注册并写入 `0600` 配置后，板端自动心跳并追平本地约 1.9 万条 `viewer_seconds` 历史数据及模型审计记录。
 - **断网重试**：主动停掉中心服务 22 秒，板子继续本地采集，`cloud_sync_pending` 正常生成待发批次且游标保持不动；重启中心服务后板子自动补传，断网期间生成的 `batch_id` 在服务端数据库中**恰好出现 1 次**，最终追平至 64 批 / 23,300 条记录，`verify_cloud_sync.py` 校验 `PASS`。
 
-完整 API、配置项说明、断网演练步骤与已知边界见 **[docs/CLOUD_SYNC_MVP.md](docs/CLOUD_SYNC_MVP.md)**。板端也可以通过环境变量覆盖云同步配置：`PINEAMETER_CLOUD_BASE_URL`、`PINEAMETER_DEVICE_ID`、`PINEAMETER_DEVICE_SECRET`。
+板端也可以通过环境变量覆盖云同步配置：`PINEAMETER_CLOUD_BASE_URL`、`PINEAMETER_DEVICE_ID`、`PINEAMETER_DEVICE_SECRET`；断网演练步骤与完整运维说明见 **[docs/CLOUD_SYNC_MVP.md](docs/CLOUD_SYNC_MVP.md)**。
 
 ## 安全、绑定与隐私
 
@@ -250,7 +275,7 @@ python3 scripts/verify_cloud_sync.py \
 |---|---|---|---|
 | 板端 Web（`toolsd`，8790） | `127.0.0.1` | 必须配置 ≥16 字符 `toolsd.auth_token`，否则拒绝启动 | `PINEAMETER_WEB_TOKEN` 或 `TV_RATINGS_WEB_TOKEN` |
 | 上位机 Web 后台（`host_control.py`，8890） | `127.0.0.1` | 必须提供 `--auth-token`（≥16 字符），否则拒绝启动 | `PINEAMETER_HOST_TOKEN` 或 `--auth-token` |
-| 中心服务 MVP（`center_server.py`，8787） | `127.0.0.1` | 必须提供 `--admin-token`（≥16 字符） | `PINEAMETER_CENTER_ADMIN_TOKEN` |
+| 中心服务（`center_server.py`，8787） | `127.0.0.1` | 必须提供 `--admin-token`（≥16 字符） | `PINEAMETER_CENTER_ADMIN_TOKEN` |
 
 - 板端 Web 的 `/api/*` 全部校验 `Authorization: Bearer <token>`，页面 `<img>` 自动使用 `?token=`；仅 `/api/health` 免密供设备发现。开启局域网访问时，浏览器打开页面若收到 401 会提示输入令牌并保存在本浏览器 `localStorage`。
 - 中心服务管理 API 使用 `X-Admin-Token`（或 Bearer）；设备侧接口使用注册返回的 `device_id` + `device_secret`（只返回一次，请妥善保存）。中心管理令牌自动写入数据目录 `admin_token`（`0600`）。
@@ -259,7 +284,7 @@ python3 scripts/verify_cloud_sync.py \
 
 - **人脸特征不出板**：成员人脸特征与比对库只保存在板端本地 `0600` 文件，不会上传到模型 API，也不会被云同步读取。视频流送给 MiniCPM 的是拼图画面（用于视觉理解复核），实时预览图仅在本机/局域网内经令牌鉴权传输。
 - **云同步传什么、不传什么**：云同步只上传 4 张结构化业务表——`viewer_seconds`（含 `member_label` 成员文字标签、`distance_m`、`sound_activity`）、`sessions`、`playback_segments`、`model_calls_audit`；**不上传**摄像头图片、原始录音、人脸特征向量或人脸库文件。如果录入了真实姓名作为成员标签，该文字标签会随同步上行，正式入户部署时建议使用匿名编号作为标签。
-- **正式部署建议**：云同步 MVP 原生为 HTTP，跨公网或多户正式部署时请在中心服务前加 HTTPS 反向代理（或 VPN/内网穿透加密隧道），并为每个家庭建立知情同意记录。
+- **正式部署建议**：云同步原生协议为 HTTP（可配置 HTTPS 反代），跨公网或多户正式部署时请在中心服务前加 HTTPS 反向代理（或 VPN/内网穿透加密隧道），并为每个家庭建立知情同意记录。
 
 ## 仓库结构与常用脚本
 
@@ -270,9 +295,9 @@ board/
   assets/              # App 图标与应用清单模板
 configs/               # 示例配置（settings.example.json 等）与提示词模板（不含真实密钥）
 docs/                  # 快速上手、云同步文档与 README 配图
-scripts/               # 打包、安装、上位机 Web 后台、评估回放、云同步工具与开源自检
-server/                # 中心服务 MVP（center_server.py，仅依赖 Python 标准库）
-tests/                 # 148 项离线单元与集成测试（无需硬件）
+scripts/               # 打包、安装、上位机 Web 后台、评估回放、云同步与压测工具
+server/                # 中心服务（center_server.py，仅依赖 Python 标准库）
+tests/                 # 164 项离线单元与集成测试（无需硬件）
 ```
 
 常用脚本速查：
@@ -293,17 +318,18 @@ tests/                 # 148 项离线单元与集成测试（无需硬件）
 | `scripts/panel_registry.py` | 上位机 Web 后台的多家庭与多设备台账管理 |
 | `scripts/simulate_sync.py` | 本地一键模拟云同步闭环（不需要板子） |
 | `scripts/cloud_onboard.py` / `scripts/verify_cloud_sync.py` | 真机云同步注册写配置 / 联调验证 |
+| `scripts/load_test_sync.py` | 千级设备并发压测（注册/心跳/批次/重放）与三方一致性对账 |
 
 ## 文档
 
 - **[docs/QUICKSTART.md](docs/QUICKSTART.md)**：从环境准备、参数与密钥配置、上板启动、局域网访问令牌、首次使用流程（建档/录入/标定/导出）到隐私清单的完整上手说明。
-- **[docs/CLOUD_SYNC_MVP.md](docs/CLOUD_SYNC_MVP.md)**：云同步架构、本地模拟、管理 API、真机接入步骤、断网演练、重试语义与 API 一览。
+- **[docs/CLOUD_SYNC_MVP.md](docs/CLOUD_SYNC_MVP.md)**：面向千级并发的中心服务架构与背压/一致性语义、压测方法与实测数据、管理 API 一览、真机接入与生产部署建议。
 
 ## 已知边界与说明
 
 - 观看距离为单目估算，精度受摆位与镜头视角影响，正式测量前请做卷尺标定；摄像头需固定位置并覆盖主要座位区。
 - MiniCPM-V 与 MiniCPM5 通过外部模型 API 调用，离线或无 MAP Key 时端侧 NPU 基础测量仍可运行，但视觉复核、识台（需访问第三方识台云服务）与智能调频不可用，系统会自动降级到本地规则并如实展示状态。
-- 云同步为 MVP 版本：提供单设备串行游标同步与批次幂等，尚未实现多角色权限体系、OIDC 登录、OTA 远程升级和大规模分布式部署；远程配置在心跳响应中下发，热生效范围有限。
+- 中心服务面向单机几千台设备并发场景设计（单写者分组提交、WAL 并发读与有界背压），尚未实现多角色权限体系、OIDC 登录、OTA 固件升级和多机分片集群；热下发配置目前支持心跳间隔、同步间隔、每批行数与封口延迟四项白名单参数。若手工直接 SQL 删除 `records` 行需同步校准计数缓存（详见云同步文档）。
 - 本仓库当前未附带开源许可证文件；第三方模型权重、官方开发包与外部服务的许可与使用条款遵循各自官方规定。
 
 <sub>识台服务说明：音频指纹识别由第三方云服务提供，仅在配置 `acr_lcd` 凭据后启用。</sub>
