@@ -110,9 +110,11 @@ class FusionEngine:
         self._snapshots: dict[int, dict[str, dict[str, Any]]] = {}
         self._rows: dict[tuple[int, str], dict[str, Any]] = {}
 
-    def ingest_geometry(self, ts_sec: int, samples: Iterable[GeometrySample]) -> None:
+    def ingest_geometry(self, ts_sec: int, samples: Iterable[GeometrySample], replace: bool = False) -> None:
         ts = int(ts_sec)
-        bucket = self._geom_by_ts.setdefault(ts, {})
+        if replace or ts not in self._geom_by_ts:
+            self._geom_by_ts[ts] = {}
+        bucket = self._geom_by_ts[ts]
         for s in samples:
             bucket[s.viewer_key] = s
 

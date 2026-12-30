@@ -107,6 +107,17 @@ python3 server/center_server.py serve --host 127.0.0.1 --port 8787 --data-dir se
 
 板端启用云同步时，在本地 `settings.local.json` 增加 `cloud` 配置（默认 `enabled: false`），或设置环境变量 `PINEAMETER_CLOUD_BASE_URL` / `PINEAMETER_DEVICE_ID` / `PINEAMETER_DEVICE_SECRET`。真机接入用 `scripts/cloud_onboard.py` 注册并写配置，再在 Mac 上用 `scripts/verify_cloud_sync.py` 轮询验证心跳与批次入库；完整 API、安全、重试语义和上板步骤见 [云同步与中心服务文档](CLOUD_SYNC_MVP.md)。
 
+### 3.6 USB Type-C 直连（无路由器 / 无 Wi-Fi 时连板子）
+
+用支持数据传输的 Type-C 线直连电脑和板子（板子默认开启 NCM/RNDIS USB 网卡）。在仓库目录运行只读发现脚本，拿到板子 IP 后按提示做 SSH 本地端口转发，浏览器打开 `http://127.0.0.1:18790/`：
+
+```bash
+python3 scripts/ncm_discover.py
+# 识别到 SSH 后执行它打印的隧道命令（形如 ssh -N -L 18790:127.0.0.1:8790 root@<板子IP>）
+```
+
+这样即使板端 Web 保持默认的 `127.0.0.1` 绑定，也能安全打开后台，不必把 Web 暴露到局域网。详细排障见 [NCM_DIRECT.md](./NCM_DIRECT.md)。
+
 ## 4. 首次使用建议流程
 
 1. **摆位**：盒子固定在电视旁，镜头尽量覆盖主要座位区域，首次摆好后不再随意移动。

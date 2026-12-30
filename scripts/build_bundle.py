@@ -34,6 +34,7 @@ MODULE_ORDER = [
     "audio_state",
     "vlm_client",
     "fusion",
+    "person_tracking",
     "local_enrich",
     "industry_metrics",
     "storage",

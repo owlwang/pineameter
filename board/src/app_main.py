@@ -629,6 +629,19 @@ class RuntimeEngine:
         self.last_scene_ms = 0
         self.frames_read = 0
         self.scene_detects = 0
+        self.track_ticks = 0
+        self.track_cfg = dict(settings.get("tracking") or {}) if isinstance(settings.get("tracking"), Mapping) else {}
+        self.tracking_enabled = bool(self.track_cfg.get("enabled", True))
+        self.track_interval_s = max(0.2, min(5.0, float(self.track_cfg.get("tick_interval_s", 0.8))))
+        self._last_track_mono = 0.0
+        self._track_buffer = None
+        if self.tracking_enabled:
+            from .person_tracking import TrackingBucketBuffer
+
+            self._track_buffer = TrackingBucketBuffer(
+                vote_ratio=float(self.track_cfg.get("bucket_present_vote", 0.5)),
+                backfill_max_s=int(self.track_cfg.get("bucket_backfill_max_s", 1)),
+            )
 
         # VLM state
         self.vlm_client = None
@@ -2297,6 +2310,8 @@ class RuntimeEngine:
                     "camera_wh": [int(self.vision.width), int(self.vision.height)] if hasattr(self.vision, "width") else None,
                     "screen_wh": [int(self.screen.w), int(self.screen.h)] if self.screen is not None else None,
                     "npu_ready": bool(getattr(self.vision, "npu_ready", False)),
+                    "track_ticks": self.track_ticks,
+                    "tracking_enabled": bool(self.tracking_enabled and hasattr(self.vision, "track_step")),
                     "npu_errors": list(getattr(self.vision, "npu_errors", [])),
                     "frames_read": self.frames_read,
                     "scene_detects": self.scene_detects,
@@ -2468,6 +2483,7 @@ class RuntimeEngine:
                 last_snap_mono = started_mono
                 cs_tested = False
                 self._main_loop_running = True
+                from .fusion import GeometrySample as _GS
 
                 while not self.stop_event.is_set():
                     if _EXTERNAL_STOP:
@@ -2521,36 +2537,107 @@ class RuntimeEngine:
                     except Exception as exc:
                         self.note = f"相机读取异常：{type(exc).__name__}"
 
-                    # 2) Local NPU scene detection: faster local poll when idle/accumulating dwell, normal cadence once active
+                    # 2) Local NPU: decoupled fast tracking (fixed tick) + slow heavy enrichment (cadence)
                     iv_sample = self._current_sample_interval_s()
                     idle_iv = min(iv_sample, float(self.sampling_cfg.get("idle_geom_interval_s", 1.0)))
                     geom_interval = 0.0 if self.scene_detects == 0 else (idle_iv if (self.dwell_snap.get("state") != "active" or not self.dwell_snap.get("allow_vlm", False)) else iv_sample)
-                    if not self.paused and (now_mono - self.last_scene_ms) >= geom_interval:
-                        self.last_scene_ms = now_mono
-                        with self.lock:
-                            fref = self.latest_frame
-                        if fref is not None and hasattr(self.vision, "detect_scene"):
+                    use_track_pipeline = bool(self.tracking_enabled and self._track_buffer is not None and hasattr(self.vision, "track_step"))
+                    with self.lock:
+                        fref = self.latest_frame
+
+                    if use_track_pipeline:
+                        # 2a) Lightweight tracking tick at fixed tick_interval_s (independent of MiniCPM5 sampling cadence)
+                        if not self.paused and fref is not None and (now_mono - self._last_track_mono) >= self.track_interval_s:
+                            self._last_track_mono = now_mono
                             try:
-                                people, fcrops, samples = self.vision.detect_scene(fref, now_wall_ms)
-                                any_person_present = any(bool(getattr(g, "present", True)) for g in samples) or bool(people)
+                                t_people, gaze_hint = self.vision.track_step(fref, int(now_mono * 1000))
+                                t_samples = [
+                                    _GS(
+                                        viewer_key=str(p["id"]),
+                                        present=True,
+                                        posture="unclear",
+                                        head_toward_tv=gaze_hint.get(str(p["id"])),
+                                        emotion_label=None,
+                                        emotion_conf=0.0,
+                                    )
+                                    for p in t_people
+                                ]
+                                active_vids = {str(p["id"]) for p in t_people}
+                                ts_sec_t = int(now_wall_ms // 1000)
+                                any_person_t = bool(active_vids)
+                                with self.lock:
+                                    self.people = t_people
+                                    self.face_crops = {k: v for k, v in self.face_crops.items() if k in active_vids}
+                                    self.keypoints_rel = {k: v for k, v in self.keypoints_rel.items() if k in active_vids}
+                                    self.frame_keypoints_by_vid = {k: v for k, v in self.frame_keypoints_by_vid.items() if k in active_vids}
+                                    self.box_norm_by_vid = {k: v for k, v in self.box_norm_by_vid.items() if k in active_vids}
+                                    self.viewer_extra_by_vid = {k: v for k, v in self.viewer_extra_by_vid.items() if k in active_vids}
+                                    self.geom_samples = t_samples
+                                    self._track_buffer.record(ts_sec_t, t_samples, extra=self.viewer_extra_by_vid)
+                                    self.dwell_snap = self.dwell_gate.update(time.monotonic(), any_person_t, profile=self.profile, paused=self.paused)
+                                self.track_ticks += 1
+                            except Exception as exc:
+                                self.note = f"本地跟踪异常：{type(exc).__name__}"
+
+                        # 2b) Heavy enrichment at original cadence (depth, face_rec, landmarks/emotion), attached to tracked IDs
+                        if not self.paused and fref is not None and (now_mono - self.last_scene_ms) >= geom_interval:
+                            self.last_scene_ms = now_mono
+                            with self.lock:
+                                cur_people = list(self.people)
+                            try:
+                                try:
+                                    people, fcrops, samples = self.vision.detect_scene(fref, now_wall_ms, people_override=cur_people)
+                                except TypeError:
+                                    people, fcrops, samples = self.vision.detect_scene(fref, now_wall_ms)
                                 extra_out = {}
                                 if hasattr(self.enricher, "process_frame"):
                                     try:
                                         extra_out = self.enricher.process_frame(fref, people, time.monotonic()) or {}
                                     except Exception:
                                         extra_out = {}
+                                pids = {str(p["id"]) for p in people}
+                                extra_clean = {k: v for k, v in (extra_out or {}).items() if k in pids} if extra_out else {}
                                 with self.lock:
                                     self.people = people
                                     self.face_crops = fcrops
                                     self.keypoints_rel = dict(getattr(self.vision, "keypoints_rel", {}) or {})
                                     self.frame_keypoints_by_vid = dict(getattr(self.vision, "frame_keypoints_by_vid", {}) or {})
                                     self.box_norm_by_vid = dict(getattr(self.vision, "box_norm_by_vid", {}) or {})
-                                    self.geom_samples = samples
-                                    self.viewer_extra_by_vid = extra_out
-                                    self.dwell_snap = self.dwell_gate.update(time.monotonic(), any_person_present, profile=self.profile, paused=self.paused)
+                                    if samples:
+                                        self.geom_samples = samples
+                                    self.viewer_extra_by_vid = extra_clean
+                                    self._track_buffer.record(int(now_wall_ms // 1000), samples, extra=extra_clean)
                                 self.scene_detects += 1
                             except Exception as exc:
                                 self.note = f"本地视觉前端异常：{type(exc).__name__}"
+                    else:
+                        # Legacy path (tracking disabled or adapter without track_step)
+                        if not self.paused and (now_mono - self.last_scene_ms) >= geom_interval:
+                            self.last_scene_ms = now_mono
+                            with self.lock:
+                                fref = self.latest_frame
+                            if fref is not None and hasattr(self.vision, "detect_scene"):
+                                try:
+                                    people, fcrops, samples = self.vision.detect_scene(fref, now_wall_ms)
+                                    any_person_present = any(bool(getattr(g, "present", True)) for g in samples) or bool(people)
+                                    extra_out = {}
+                                    if hasattr(self.enricher, "process_frame"):
+                                        try:
+                                            extra_out = self.enricher.process_frame(fref, people, time.monotonic()) or {}
+                                        except Exception:
+                                            extra_out = {}
+                                    with self.lock:
+                                        self.people = people
+                                        self.face_crops = fcrops
+                                        self.keypoints_rel = dict(getattr(self.vision, "keypoints_rel", {}) or {})
+                                        self.frame_keypoints_by_vid = dict(getattr(self.vision, "frame_keypoints_by_vid", {}) or {})
+                                        self.box_norm_by_vid = dict(getattr(self.vision, "box_norm_by_vid", {}) or {})
+                                        self.geom_samples = samples
+                                        self.viewer_extra_by_vid = extra_out
+                                        self.dwell_snap = self.dwell_gate.update(time.monotonic(), any_person_present, profile=self.profile, paused=self.paused)
+                                    self.scene_detects += 1
+                                except Exception as exc:
+                                    self.note = f"本地视觉前端异常：{type(exc).__name__}"
 
                     # 3) Geometry ingest + close elapsed seconds (unless paused)
                     ts_now = now_wall_ms // 1000
@@ -2567,8 +2654,13 @@ class RuntimeEngine:
                             if ts_now - start_close > 20:
                                 start_close = ts_now - 20  # cap catch-up burst
                             for s in range(start_close, ts_now):
-                                # Zero-order hold: each 1s metric bin uses the most recent sampled observation
-                                self.fusion.ingest_geometry(s, geom_snap)
+                                if use_track_pipeline:
+                                    # Per-second bucket voting (not zero-order hold from one stale snapshot)
+                                    s_geom = self._track_buffer.samples_for_second(s)
+                                    self.fusion.ingest_geometry(s, s_geom, replace=True)
+                                else:
+                                    s_geom = geom_snap
+                                    self.fusion.ingest_geometry(s, s_geom)
                                 content_s = self._content_for_second(
                                     sound_snap,
                                     sa_snap.get("sound_active"),
@@ -2577,7 +2669,7 @@ class RuntimeEngine:
                                 )
                                 self.fusion.close_second(s, content_s)
                                 self.seconds_closed += 1
-                                for g in geom_snap:
+                                for g in s_geom:
                                     self._record_event({
                                         "type": "geom", "ts_sec": s,
                                         "viewer_key": g.viewer_key, "present": bool(g.present),
@@ -2585,7 +2677,15 @@ class RuntimeEngine:
                                         "emotion_label": g.emotion_label, "emotion_conf": g.emotion_conf,
                                         "content": content_s,
                                     })
-                            self.fusion.ingest_geometry(ts_now, geom_snap)
+                                if use_track_pipeline:
+                                    present_ids_s = {g.viewer_key for g in s_geom if g.present}
+                                    raw_extra_s = self._track_buffer.extra_for_second(s)
+                                    extra_s = {k: v for k, v in raw_extra_s.items() if k in present_ids_s}
+                                    self._persist_extra_rows([s], extra_s, sa_snap.get("label", sound_snap))
+                            if use_track_pipeline:
+                                self.fusion.ingest_geometry(ts_now, self._track_buffer.samples_for_second(ts_now), replace=True)
+                            else:
+                                self.fusion.ingest_geometry(ts_now, geom_snap)
                             self.fusion.mark_sealed_up_to(ts_now - int(self.settings["fusion"]["backfill_window_s"]))
                             self.last_closed_ts = ts_now - 1
                             all_rows = self.fusion.collect_rows(up_to_ts_exclusive=ts_now)
@@ -2598,7 +2698,8 @@ class RuntimeEngine:
                                 if latest_by_vid:
                                     self.last_closed_rows = latest_by_vid
                             self._persist_rows([r for r in all_rows if int(r["ts_sec"]) >= ts_now - 6])
-                            self._persist_extra_rows(range(start_close, ts_now), extra_snap, sa_snap.get("label", sound_snap))
+                            if not use_track_pipeline:
+                                self._persist_extra_rows(range(start_close, ts_now), extra_snap, sa_snap.get("label", sound_snap))
 
                     # 4) VLM schedule & drain
                     self._drain_vlm_done()
@@ -2729,6 +2830,8 @@ class RuntimeEngine:
             "wall_elapsed_s": round((time.time() * 1000 - self.started_wall_ms) / 1000.0, 2),
             "frames_read": self.frames_read,
             "scene_detects": self.scene_detects,
+            "track_ticks": self.track_ticks,
+            "tracking_enabled": bool(self.tracking_enabled and hasattr(self.vision, "track_step")),
             "npu_ready": bool(getattr(self.vision, "npu_ready", False)),
             "npu_errors": list(getattr(self.vision, "npu_errors", [])),
             "audio_samples": self.audio_frames_total,
@@ -2944,7 +3047,7 @@ def main() -> None:
 
         cam_w = int(settings["camera"].get("width", 1280))
         cam_h = int(settings["camera"].get("height", 720))
-        vision = MaixVisionFront(width=cam_w, height=cam_h, fps=int(settings["camera"].get("fps", 15)))
+        vision = MaixVisionFront(width=cam_w, height=cam_h, fps=int(settings["camera"].get("fps", 15)), tracking_cfg=settings.get("tracking"))
         audio = MaixAudioSource(sample_rate=int(settings["audio"]["capture_rate"]), volume=80)
         screen = MaixScreen()
 

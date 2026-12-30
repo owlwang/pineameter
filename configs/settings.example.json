@@ -96,6 +96,24 @@
     "switch_timeout_s": 30.0,
     "restore_on_exit": true
   },
+  "tracking": {
+    "enabled": true,
+    "tick_interval_s": 0.8,
+    "max_lost_s": 2.5,
+    "present_hold_s": 2.0,
+    "vid_reuse_cooldown_s": 10.0,
+    "max_tracks": 6,
+    "pose_conf_low": 0.2,
+    "face_conf_low": 0.3,
+    "bucket_present_vote": 0.5,
+    "bucket_backfill_max_s": 1,
+    "bytetrack": {
+      "track_thresh": 0.45,
+      "high_thresh": 0.5,
+      "match_thresh": 0.8,
+      "max_history": 10
+    }
+  },
   "agent": {
     "model_fast": "MiniCPM5-2B",
     "model_deep": "MiniCPM5-15B-A2.5B",

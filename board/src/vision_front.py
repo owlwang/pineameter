@@ -13,7 +13,7 @@ import math
 import os
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 
 class LetterboxMapper:
@@ -580,10 +580,13 @@ class MaixVisionFront:
     - local .mud models use dual_buff=False and run sequentially in the main vision thread.
     """
 
-    def __init__(self, width: int = 1280, height: int = 720, fps: int = 15):
+    def __init__(self, width: int = 1280, height: int = 720, fps: int = 15, tracking_cfg: Mapping | None = None):
         self.width = int(width)
         self.height = int(height)
         self.fps = int(fps)
+        self.tracking_cfg = dict(tracking_cfg or {})
+        self._stable_tracker = None
+        self.tracker_backend_name = "uninitialized"
         self.cam = None
         self.models: dict = {}
         self.npu_errors: list[str] = []
@@ -717,7 +720,98 @@ class MaixVisionFront:
         del item
         return frame
 
-    def detect_scene(self, frame, now_wall_ms: int, max_people_for_sheet: int = 4) -> tuple[list[dict], dict, list]:
+    def _get_stable_tracker(self):
+        if self._stable_tracker is None:
+            from .person_tracking import create_person_tracker
+
+            self._stable_tracker = create_person_tracker(self.tracking_cfg, backend="auto")
+            self.tracker_backend_name = self._stable_tracker.backend_name
+        return self._stable_tracker
+
+    def track_step(self, frame, now_mono_ms: int) -> tuple[list[dict], dict[str, bool | None]]:
+        """Lightweight fixed-cadence tracking tick (pose person boxes + face gaze hint + stable IDs).
+
+        Runs pose at pose_conf_low (default 0.2) so low-score occluded boxes can sustain tracks,
+        dedups nested boxes first, and delegates identity matching to StablePersonTracker.
+        Uses monotonic milliseconds (never wall clock) so NTP changes never affect tracking.
+        """
+        if frame is None:
+            return [], {}
+        fw, fh = int(frame.width()), int(frame.height())
+        pose_m = self.models.get("pose")
+        face_m = self.models.get("face")
+        if pose_m is None and face_m is None:
+            return [], {}
+
+        mw = int(pose_m.input_width() if pose_m is not None else face_m.input_width())
+        mh = int(pose_m.input_height() if pose_m is not None else face_m.input_height())
+        if fw == mw and fh == mh:
+            small = frame
+        else:
+            small = frame.resize(mw, mh)
+            if small is None:
+                small = frame
+                mw, mh = fw, fh
+        sx, sy = float(fw) / float(mw), float(fh) / float(mh)
+
+        pose_conf_low = max(0.05, min(0.6, float(self.tracking_cfg.get("pose_conf_low", 0.2))))
+        raw_boxes: list[tuple[int, int, int, int, float]] = []
+        if pose_m is not None:
+            try:
+                objs = pose_m.detect(small, conf_th=pose_conf_low, iou_th=0.45, keypoint_th=0.3)
+                for i in range(min(len(objs), 10)):
+                    o = objs[i]
+                    bx, by, bw, bh = map_box_from_model((float(o.x), float(o.y), float(o.w), float(o.h)), mw, mh, fw, fh)
+                    if bw >= 12 and bh >= 12:
+                        raw_boxes.append((bx, by, bw, bh, float(o.score)))
+            except Exception:
+                pass
+
+        dets = dedup_nested_boxes(raw_boxes)
+        tracker = self._get_stable_tracker()
+        tracked = tracker.update([(b[0], b[1], b[2], b[3], b[4]) for b in dets], int(now_mono_ms))
+
+        people: list[dict] = []
+        for t in tracked[: int(self.tracking_cfg.get("max_tracks", 6))]:
+            b = t["box"]
+            people.append({
+                "id": str(t["id"]),
+                "box": (int(round(b[0])), int(round(b[1])), int(round(b[2])), int(round(b[3]))),
+                "score": round(float(t.get("score", 0.0)), 3),
+            })
+
+        face_boxes: list[tuple[int, int, int, int]] = []
+        if face_m is not None:
+            fmw, fmh = int(face_m.input_width()), int(face_m.input_height())
+            fsmall = frame.resize(fmw, fmh) if (fw != fmw or fh != fmh) else frame
+            if fsmall is None:
+                fsmall = frame
+            face_conf = max(0.1, min(0.7, float(self.tracking_cfg.get("face_conf_low", 0.3))))
+            try:
+                fobjs = face_m.detect(fsmall, conf_th=face_conf, iou_th=0.45)
+                for i in range(min(len(fobjs), 10)):
+                    o = fobjs[i]
+                    bx, by, bw, bh = map_box_from_model((float(o.x), float(o.y), float(o.w), float(o.h)), fmw, fmh, fw, fh)
+                    face_boxes.append((bx, by, bw, bh))
+            except Exception:
+                pass
+
+        gaze_hint: dict[str, bool | None] = {}
+        for p in people:
+            px, py, pw, ph = p["box"]
+            found = False
+            for bx, by, bw, bh in face_boxes:
+                cx, cy = bx + bw / 2.0, by + bh / 2.0
+                inside = (px - bw * 0.4 <= cx <= px + pw + bw * 0.4) and (py - bh <= cy <= py + ph * 0.85)
+                if inside:
+                    found = True
+                    break
+            # Same semantics as detect_scene: face present -> True; face not seen -> None (never False)
+            gaze_hint[str(p["id"])] = True if found else None
+
+        return people, gaze_hint
+
+    def detect_scene(self, frame, now_wall_ms: int, max_people_for_sheet: int = 4, people_override: list[dict] | None = None) -> tuple[list[dict], dict, list]:
         """Return (people [{id, box, score}], face_crops {vid: image.Image}, geometry_samples list of tuples)."""
         from .fusion import GeometrySample  # local import keeps pure helper order simple
 
@@ -769,8 +863,19 @@ class MaixVisionFront:
             except Exception:
                 pass
 
-        tracks = self.tracker.update(raw_person_boxes, int(now_wall_ms))
-        people = [{"id": t["vid"], "box": (t["x"], t["y"], t["w"], t["h"]), "score": round(t["score"], 3)} for t in tracks]
+        if people_override is not None:
+            # Use externally tracked stable IDs/boxes (fast tracking loop) instead of legacy box tracker
+            people = []
+            for p in people_override[:max_people_for_sheet]:
+                bx, by, bw, bh = p["box"]
+                people.append({
+                    "id": str(p["id"]),
+                    "box": (int(bx), int(by), int(bw), int(bh)),
+                    "score": round(float(p.get("score", 0.0) or 0.0), 3),
+                })
+        else:
+            tracks = self.tracker.update(raw_person_boxes, int(now_wall_ms))
+            people = [{"id": t["vid"], "box": (t["x"], t["y"], t["w"], t["h"]), "score": round(t["score"], 3)} for t in tracks]
 
         # Match each tracked person back to its best-IoU pose detection for normalized keypoints
         kp_map: dict = {}
