@@ -35,9 +35,9 @@ th{background:#1b242e;color:#94a3b2;font-weight:600}
 <div class="bar" style="justify-content:space-between;margin-top:0">
   <div>
     <h1>PineaMeter Center <span class="muted">收视洞察大屏</span></h1>
-    <div class="sub">家庭多设备观众聚合 · 频道份额 · 时段偏好 · 情绪与姿态画像（<a href="/">← 返回设备群管理台</a>）</div>
+    <div class="sub">家庭多设备观众聚合 · 频道份额 · 时段偏好 · 情绪与姿态画像</div>
   </div>
-  <div class="bar" style="margin:0"><button class="ghost" onclick="openReport()">打开汇报页（可打印 / 存 PDF）→</button></div>
+  <div class="bar" style="margin:0"><button class="ghost" onclick="location.href='/households'">家庭用户画像 →</button> <button class="ghost" onclick="openReport()">汇报页（打印 / PDF）→</button></div>
 </div>
 <div id="mockBanner" class="mock-banner" style="display:none">MOCK 模拟数据模式：本页数字来自内置模拟器（非真实观众测量），仅用于产品功能与汇报流程演示。</div>
 <div class="bar">
@@ -138,12 +138,12 @@ async function loadRealtime(){
   if(ov.mock_mode)document.getElementById('mockBanner').style.display='block';
   const k=ov.kpis, tc=ov.top_channel_now;
   const cards=[
-    ['最新数据秒在看总人数',k.current_viewers_latest_second+' 人','窗口平均同时在看 '+k.current_viewers_window_avg+' 人'],
+    ['最新数据秒在看总人数',k.current_viewers_latest_second+' 人','窗口均值 '+k.current_viewers_window_avg+' 人'],
     ['此刻最热频道（Top1）',tc?(esc(tc.label)):'-',tc?('在该秒 '+tc.people+' 人 · 占 '+tc.people_pct+'%'):'暂无'],
     ['当前份额领先频道（60s）',nw.channels.length?esc(nw.channels[0].label):'-',nw.channels.length?('份额 '+ (nw.channels[0].share_pct!=null?nw.channels[0].share_pct+'%':'-') +' · 均 '+nw.channels[0].avg_concurrent_people+' 人'):''],
     ['窗口累计观众时长',k.window_viewer_hours+' 小时','统计窗口 '+k.window_seconds+' 秒'],
-    ['在线设备 / 覆盖家庭',k.devices_online+' / '+k.devices_total+' 台',k.households_total+' 个家庭 · 窗口活跃家庭 '+k.window_active_households+' 个'],
-    ['数据新鲜度',ov.snapshot.data_age_s!=null?('延迟 '+ov.snapshot.data_age_s+'s'):'-','受板端封口延迟与上传间隔影响']
+    ['在线设备 / 覆盖家庭',k.devices_online+' / '+k.devices_total+' 台','共 '+k.households_total+' 户 · 活跃 '+k.window_active_households+' 户'],
+    ['数据新鲜度',ov.snapshot.data_age_s!=null?('延迟 '+ov.snapshot.data_age_s+'s'):'-','含板端封口与上传延迟']
   ];
   document.getElementById('cards').innerHTML=cards.map(c=>'<div class="card"><div class="k">'+c[0]+'</div><div class="v" style="font-size:20px">'+c[1]+'</div><div class="n">'+c[2]+'</div></div>').join('');
   const s=ov.snapshot;
@@ -268,7 +268,7 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;',
 function initTok(){
   const q=new URLSearchParams(location.search);const qt=q.get('token');
   tok=(qt||localStorage.getItem('pm_admin_token')||'').trim();
-  if(qt){localStorage.setItem('pm_admin_token',qt);history.replaceState({},'',location.pathname+(location.search?location.search.replace(/([?&])token=[^&]*&?/, '$1').replace(/[?&]$/,''):''))}
+  if(qt){localStorage.setItem('pm_admin_token',qt);(function(){const u=new URL(location.href);u.searchParams.delete('token');history.replaceState({},'',u.pathname+(u.searchParams.toString()?('?'+u.searchParams.toString()):''))})()}
   document.getElementById('tok').value=tok;
   const qh=q.get('hours');if(qh)document.getElementById('hours').value=qh;
 }
@@ -324,5 +324,254 @@ function render(d){
 }
 initTok();
 if(tok){loadReport()}else{document.getElementById('doc').innerHTML='<p class="sub">请在上方输入 Admin Token 后点击「生成 / 刷新报告」（若已从大屏打开会自动带入令牌）。</p>'}
+</script></body></html>
+"""
+
+
+HOUSEHOLDS_HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PineaMeter Center · 家庭用户画像</title>
+<style>
+body{margin:0;background:#0f141a;color:#e8edf2;font-family:-apple-system,"PingFang SC",sans-serif;font-size:14px}
+.wrap{max-width:1460px;margin:0 auto;padding:22px 20px}
+a{color:#93c5fd;text-decoration:none}
+h1{font-size:21px;margin:0 0 6px}h3{font-size:15px;margin:0 0 8px;color:#e8edf2}
+input,select{background:#171e26;border:1px solid #2a3541;border-radius:6px;color:#e8edf2;padding:7px 10px;font-size:13px}
+button{background:#24a87a;border:0;border-radius:6px;color:#fff;padding:7px 12px;font-weight:600;cursor:pointer}
+button.ghost{background:#1f2933;color:#cbd5e1;padding:6px 10px;font-size:12px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 14px;align-items:center}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px;margin:14px 0}
+.card{background:#151b22;border:1px solid #232d38;border-radius:9px;padding:14px 16px;break-inside:avoid}
+.muted{color:#8b98a5;font-size:12px}
+.tags{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}
+.tag{font-size:11px;background:#172a3a;border:1px solid #2b5876;color:#93c5fd;border-radius:4px;padding:2px 7px}
+.tag2{font-size:11px;background:#1c2b22;border:1px solid #2f6b4f;color:#6ee7b7;border-radius:4px;padding:2px 7px}
+.mock-banner{background:#2b2110;border:1px solid #b45309;color:#fcd34d;padding:9px 14px;border-radius:8px;margin:10px 0;font-weight:600;font-size:13px}
+.kv4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0;background:#11171e;border-radius:6px;padding:8px}
+.kv4 div{text-align:center}.kv4 .k{font-size:11px;color:#8b98a5}.kv4 .v{font-size:15px;font-weight:600;margin-top:2px}
+.hbars{margin:8px 0}
+.hb{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:12px}
+.hb .l{width:122px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hb .t{flex:1;background:#1b242e;height:12px;border-radius:3px;overflow:hidden}
+.hb .f{height:12px;background:#3b82f6;border-radius:3px}
+.hb .v{width:58px;text-align:right;color:#cbd5e1}
+.heat24{display:flex;gap:2px;margin:6px 0 2px}
+.hcell{flex:1;height:16px;border-radius:2px;min-width:6px}
+.hticks{display:flex;justify-content:space-between;font-size:10px;color:#64748b;margin-bottom:4px}
+.stk{display:flex;height:10px;border-radius:3px;overflow:hidden;background:#232d38;min-width:120px}
+.sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:3px;vertical-align:middle}
+.panel{background:#151b22;border:1px solid #232d38;border-radius:9px;padding:16px 18px;margin-bottom:14px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(440px,1fr));gap:14px}
+.vbars{display:flex;align-items:flex-end;gap:4px;height:130px;border-bottom:1px solid #2a3541;padding-top:10px}
+.vbar-col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%}
+.vbar{width:100%;background:#3b82f6;border-radius:2px 2px 0 0;min-height:1px}
+table{width:100%;border-collapse:collapse}
+th,td{padding:6px 8px;border-bottom:1px solid #232d38;text-align:left;font-size:12.5px}
+th{color:#94a3b2;background:#1b242e}
+</style></head><body><div class="wrap">
+<div class="bar" style="justify-content:space-between;margin-top:0">
+  <div>
+    <h1>PineaMeter Center <span class="muted">家庭用户画像</span></h1>
+    <div class="sub">按「户」聚合观看偏好、常看时段与情绪姿态倾向 · <a href="/analytics">← 收视洞察大屏</a> · <a href="/report">数据汇报页</a> · <a href="/">设备管理台</a></div>
+  </div>
+  <div class="bar" style="margin:0"><span id="msg" class="muted"></span></div>
+</div>
+<div id="mockBanner" class="mock-banner" style="display:none">MOCK 模拟数据模式：各家庭画像来自不同设定的模拟家庭原型（非真实用户），仅用于验证画像聚合与展示能力。</div>
+<div class="bar">
+  <input id="tok" type="password" placeholder="Admin Token" style="width:230px">
+  <button onclick="saveTok();renderView()">连接</button>
+  <input id="q" placeholder="搜索家庭名或 ID" style="width:170px">
+  <select id="tagSel"><option value="">全部标签</option></select>
+  <select id="sortSel">
+    <option value="watch_desc">排序：日均活跃时长</option>
+    <option value="active_hours">排序：累计活跃时长</option>
+    <option value="people_scale">排序：同看人数规模</option>
+    <option value="happy_high">排序：开心表情占比</option>
+    <option value="phone_high">排序：手机分心占比</option>
+  </select>
+  <select id="hoursSel"><option value="6">近 6 小时</option><option value="24" selected>近 24 小时</option><option value="48">近 48 小时</option><option value="72">近 72 小时</option></select>
+  <button onclick="applyFilters()">筛选 / 刷新</button>
+</div>
+<div class="panel" style="padding:9px 14px;margin-bottom:10px">
+  <span class="muted">姿态色例：</span>
+  <span class="muted"><i class="sw" style="background:#3b82f6"></i>坐姿</span>
+  <span class="muted" style="margin-left:10px"><i class="sw" style="background:#22c55e"></i>站立</span>
+  <span class="muted" style="margin-left:10px"><i class="sw" style="background:#f59e0b"></i>躺卧</span>
+  <span class="muted" style="margin-left:10px"><i class="sw" style="background:#64748b"></i>其它</span>
+  <span style="margin:0 12px;color:#334155">|</span>
+  <span class="muted">表情色例：</span>
+  <span class="muted"><i class="sw" style="background:#22c55e"></i>开心</span>
+  <span class="muted" style="margin-left:8px"><i class="sw" style="background:#60a5fa"></i>平静</span>
+  <span class="muted" style="margin-left:8px"><i class="sw" style="background:#f59e0b"></i>惊讶</span>
+  <span class="muted" style="margin-left:8px"><i class="sw" style="background:#a78bfa"></i>低落</span>
+  <span class="muted" style="margin-left:8px"><i class="sw" style="background:#f87171"></i>皱眉</span>
+</div>
+<div id="viewRoot"></div>
+</div>
+<script>
+let tok='', state={offset:0,limit:20,tagListLoaded:false}, currentDetail=null;
+const P_COLORS={sitting:'#3b82f6',standing:'#22c55e',lying:'#f59e0b',other:'#64748b'};
+const E_COLORS={happy:'#22c55e',neutral:'#60a5fa',surprised:'#f59e0b',sad:'#a78bfa',frown:'#f87171',other:'#475569'};
+
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function initStateFromUrl(){
+  const u=new URL(location.href);
+  tok=(u.searchParams.get('token')||localStorage.getItem('pm_admin_token')||'').trim();
+  if(u.searchParams.has('token')){localStorage.setItem('pm_admin_token',tok);u.searchParams.delete('token');history.replaceState({},'',u.pathname+(u.searchParams.toString()?('?'+u.searchParams.toString()):''))}
+  document.getElementById('tok').value=tok;
+  const h=u.searchParams.get('hours');if(h)document.getElementById('hoursSel').value=h;
+  state.hh=u.searchParams.get('hh')||'';
+}
+function syncUrl(){
+  const u=new URL(location.href);
+  if(state.hh)u.searchParams.set('hh',state.hh);else u.searchParams.delete('hh');
+  u.searchParams.set('hours',document.getElementById('hoursSel').value);
+  u.searchParams.delete('token');
+  history.replaceState({},'',u.pathname+u.search);
+}
+function saveTok(){tok=document.getElementById('tok').value.trim();localStorage.setItem('pm_admin_token',tok)}
+async function api(path){
+  const r=await fetch(path,{headers:{'X-Admin-Token':tok}});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d;
+}
+function tagsHtml(tags){
+  return (tags||[]).slice(0,5).map((t,i)=>'<span class="'+(i%2?'tag2':'tag')+'">'+esc(t)+'</span>').join('')||'<span class="muted">暂无强特征标签</span>';
+}
+function hbars(list, valKey='share_pct'){
+  if(!list||!list.length)return '<div class="muted">暂无偏好数据</div>';
+  const maxV=Math.max(1,...list.map(x=>x[valKey]||0));
+  return '<div class="hbars">'+list.map(x=>{
+    const w=Math.max(1,Math.min(100,(x[valKey]||0)/maxV*100));
+    const vs=(x[valKey]==null)?'单列':(esc(x[valKey])+'%');
+    return '<div class="hb"><div class="l" title="'+esc(x.label)+'">'+esc(x.label)+'</div><div class="t"><div class="f" style="width:'+w.toFixed(1)+'%"></div></div><div class="v">'+vs+'</div></div>';
+  }).join('')+'</div>';
+}
+function stack(d, colors){
+  return '<div class="stk">'+Object.keys(colors).map(k=>'<div style="width:'+Math.max(0,Math.min(100,d[k]||0)).toFixed(1)+'%;background:'+colors[k]+'"></div>').join('')+'</div>';
+}
+function heat24Html(intens, title){
+  let cells='';
+  for(let h=0;h<24;h++){
+    const v=(intens&&intens[h]!=null)?intens[h]:0;
+    const a=(0.06+v*0.82).toFixed(2);
+    cells+='<div class="hcell" style="background:rgba(59,130,246,'+a+')" title="'+String(h).padStart(2,'0')+':00 · 相对活跃强度 '+(v*100).toFixed(0)+'%"></div>';
+  }
+  return '<div style="font-size:12px;margin-top:8px;color:#cbd5e1">'+esc(title)+'</div><div class="heat24">'+cells+'</div><div class="hticks"><span>0点</span><span>6点</span><span>12点</span><span>18点</span><span>23点</span></div>';
+}
+async function loadList(){
+  if(!tok){document.getElementById('viewRoot').innerHTML='<div class="panel muted">请在上方输入 Admin Token 后点击「连接」。</div>';return}
+  const q=encodeURIComponent(document.getElementById('q').value.trim());
+  const tag=encodeURIComponent(document.getElementById('tagSel').value);
+  const sort=document.getElementById('sortSel').value;
+  const h=document.getElementById('hoursSel').value;
+  const d=await api('/api/admin/analytics/households?hours='+h+'&limit='+state.limit+'&offset='+state.offset+'&q='+q+'&tag='+tag+'&sort='+sort);
+  if(d.mock_mode)document.getElementById('mockBanner').style.display='block';
+  if(!state.tagListLoaded||(!tag&&!q)){
+    const sel=document.getElementById('tagSel');
+    const cur=tag;
+    sel.innerHTML='<option value="">全部标签</option>'+d.all_tags.map(t=>'<option value="'+esc(t)+'"'+(t===cur?' selected':'')+'>'+esc(t)+'</option>').join('');
+    state.tagListLoaded=true;
+  }
+  const pages=Math.max(1,Math.ceil(d.total/state.limit));
+  const curPage=Math.floor(state.offset/state.limit)+1;
+  let html='<div class="bar" style="justify-content:space-between"><div class="muted">符合条件的家庭共 <b style="color:#e8edf2">'+d.total+'</b> 户 · 当前第 '+curPage+' / '+pages+' 页 · 24 格热力为该户自身作息强度（越蓝越常看）</div><div><button class="ghost" onclick="changePage(-1)">← 上一页</button> <button class="ghost" onclick="changePage(1)">下一页 →</button></div></div>';
+  if(!d.items.length){
+    html+='<div class="panel muted">没有符合条件的家庭数据（可清空筛选条件，或确认中心有 viewer_seconds 数据 / 开启 mock 模式）。</div>';
+  }else{
+    html+='<div class="cards">'+d.items.map(s=>{
+      const tch=(s.top_channels||[]).slice(0,3);
+      const gp=(s.genre_prefs||[]).slice(0,3).map(g=>esc(g.label)+' '+g.share_pct+'%').join(' · ');
+      const pt=(s.posture_top||[]).map(x=>esc(x.label)+' '+x.pct+'%').join(' · ');
+      const et=(s.expression_top||[]).map(x=>esc(x.label)+' '+x.pct+'%').join(' · ');
+      return '<div class="card" data-hid="'+esc(s.household_id)+'">'+
+        '<div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">'+esc(s.name)+'</h3><button class="ghost" onclick="openDetail(\''+esc(s.household_id)+'\')">查看详情 →</button></div>'+
+        '<div class="tags">'+tagsHtml(s.tags)+'</div>'+
+        '<div style="font-size:12px;color:#cbd5e1;margin-top:6px">观看偏好：<b>'+esc(s.top_channel_label)+'</b>（'+(tch[0]?tch[0].share_pct:'-')+'%）'+(tch[1]?' · '+esc(tch[1].label)+' '+tch[1].share_pct+'%':'')+'</div>'+
+        (gp?'<div class="muted">类型偏好：'+gp+'</div>':'')+
+        heat24Html(s.hour_intensity,'常看时段：'+s.dominant_daypart_label+' · 高峰 '+s.peak_hour_label)+
+        '<div class="kv4">'+
+          '<div><div class="k">日均有人看</div><div class="v">'+s.daily_active_hours+'h</div></div>'+
+          '<div><div class="k">同看规模</div><div class="v">'+s.avg_people_when_active+'人</div></div>'+
+          '<div><div class="k">面向屏幕</div><div class="v">'+s.facing_tv_pct+'%</div></div>'+
+          '<div><div class="k">看手机</div><div class="v">'+s.phone_gaze_pct+'%</div></div>'+
+        '</div>'+
+        '<div style="display:grid;grid-template-columns:120px 1fr;gap:8px;align-items:center;font-size:11.5px;margin-top:4px"><div class="muted">姿态倾向</div>'+stack(s.posture_pct,P_COLORS)+'<div class="muted">表情倾向</div>'+stack(s.expression_pct,E_COLORS)+'</div>'+
+        '<div class="muted" style="margin-top:5px">'+pt+'<br>'+et+'</div>'+
+      '</div>';
+    }).join('')+'</div>';
+  }
+  document.getElementById('viewRoot').innerHTML=html;
+}
+async function loadDetail(){
+  if(!tok){document.getElementById('viewRoot').innerHTML='<div class="panel muted">请在上方输入 Admin Token 后点击「连接」。</div>';return}
+  const h=document.getElementById('hoursSel').value;
+  const d=await api('/api/admin/analytics/households/detail?household_id='+encodeURIComponent(state.hh)+'&hours='+h);
+  if(d.mock_mode)document.getElementById('mockBanner').style.display='block';
+  currentDetail=d;
+  const s=d.profile;
+  const maxAct=Math.max(60,...s.hourly_curve.map(x=>x.avg_active_s));
+  const vb=s.hourly_curve.map(c=>{
+    const ht=Math.max(1,Math.round((c.avg_active_s/maxAct)*100));
+    return '<div class="vbar-col" title="'+c.label+' 日均活跃 '+(c.avg_active_s/60).toFixed(1)+' 分钟 · 平均 '+c.avg_people+' 人"><div class="vbar" style="height:'+ht+'%"></div></div>';
+  }).join('');
+  const xl=[0,3,6,9,12,15,18,21,23].map(hh=>'<span>'+String(hh).padStart(2,'0')+'</span>').join('');
+  const dpRows=s.dayparts.map(x=>'<div class="hb"><div class="l" style="width:150px">'+esc(x.label)+'</div><div class="t"><div class="f" style="width:'+Math.min(100,x.pct)+'%"></div></div><div class="v">'+x.pct+'%</div></div>').join('');
+  const gpHtml=s.genre_prefs.length?'<div style="margin-top:10px;font-size:12px;color:#93c5fd">内容类型偏好</div>'+hbars(s.genre_prefs):'';
+  const tagWhy=(s.tag_details||[]).map(t=>'<li style="margin:4px 0"><span class="tag">'+esc(t.tag)+'</span> <span class="muted" style="margin-left:6px">'+esc(t.why)+'</span></li>').join('');
+  const pRows=Object.entries(s.posture_pct).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+v+'%</td></tr>').join('');
+  const eRows=Object.entries(s.expression_pct).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+v+'%</td></tr>').join('');
+
+  document.getElementById('viewRoot').innerHTML=
+    '<div class="bar" style="justify-content:space-between"><button class="ghost" onclick="backList()">← 返回家庭画像列表</button><button onclick="exportDetailJson()">导出该户画像 JSON</button></div>'+
+    '<div class="panel"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h2 style="margin:0;font-size:18px;color:#e8edf2">'+esc(s.name)+'</h2><span class="muted">窗口：近 '+d.hours+' 小时 · 家庭 ID '+esc(s.household_id)+'</span></div>'+
+      '<div class="tags">'+tagsHtml(s.tags)+'</div>'+
+      '<div class="kv4" style="grid-template-columns:repeat(6,1fr)">'+
+        '<div><div class="k">日均活跃时长</div><div class="v">'+s.daily_active_hours+' h/天</div></div>'+
+        '<div><div class="k">窗口总观众时长</div><div class="v">'+s.viewer_hours+' h</div></div>'+
+        '<div><div class="k">同看人数均值</div><div class="v">'+s.avg_people_when_active+' 人</div></div>'+
+        '<div><div class="k">面向屏幕率</div><div class="v">'+s.facing_tv_pct+'%</div></div>'+
+        '<div><div class="k">看手机占比</div><div class="v">'+s.phone_gaze_pct+'%</div></div>'+
+        '<div><div class="k">平均观看距离</div><div class="v">'+(s.avg_distance_m!=null?s.avg_distance_m+'m':'-')+'</div></div>'+
+      '</div>'+
+      '<details style="margin-top:8px"><summary style="cursor:pointer;color:#93c5fd;font-size:12.5px">查看每条画像标签的触发依据（纯规则计算）</summary><ul style="margin-top:8px;padding-left:18px">'+tagWhy+'</ul></details>'+
+    '</div>'+
+    '<div class="grid2">'+
+      '<div class="panel"><h3>24 小时常看时段分布（日均活跃分钟）</h3><div class="vbars">'+vb+'</div><div class="hticks" style="margin-top:4px"><span>00</span><span>03</span><span>06</span><span>09</span><span>12</span><span>15</span><span>18</span><span>21</span><span>23</span></div><div class="muted" style="margin-top:8px">主力时段：'+esc(s.dominant_daypart_label)+' · 高峰小时：'+esc(s.peak_hour_label)+'</div></div>'+
+      '<div class="panel"><h3>分时段收视占比（按观众·秒）</h3>'+dpRows+'</div>'+
+    '</div>'+
+    '<div class="grid2">'+
+      '<div class="panel"><h3>常看频道偏好（全部）</h3>'+hbars(d.all_channels)+'</div>'+
+      '<div class="panel"><h3>内容与类型偏好</h3>'+gpHtml+'<div class="muted" style="margin-top:10px">Top 频道文字摘要：'+esc(s.top_channel_label)+'</div></div>'+
+    '</div>'+
+    '<div class="grid2">'+
+      '<div class="panel"><h3>姿态倾向分布</h3><div style="margin-bottom:10px">'+stack(s.posture_pct,P_COLORS)+'</div><table><tr><th>姿态枚举</th><th>占比</th></tr>'+pRows+'</table></div>'+
+      '<div class="panel"><h3>表情倾向分布</h3><div style="margin-bottom:10px">'+stack(s.expression_pct,E_COLORS)+'</div><table><tr><th>表情枚举</th><th>占比</th></tr>'+eRows+'</table></div>'+
+    '</div>';
+}
+function openDetail(hid){state.hh=hid;syncUrl();renderView()}
+function backList(){state.hh='';syncUrl();renderView()}
+function changePage(delta){
+  state.offset=Math.max(0,state.offset+delta*state.limit);
+  renderView();
+}
+function applyFilters(){state.offset=0;saveTok();if(state.hh){state.hh='';syncUrl()}renderView()}
+function renderView(){
+  const fn=state.hh?loadDetail:loadList;
+  document.getElementById('viewRoot').innerHTML='<div class="panel muted">加载中…</div>';
+  fn().then(()=>{document.getElementById('msg').textContent='已更新 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})}).catch(e=>{
+    document.getElementById('viewRoot').innerHTML='<div class="panel" style="color:#fca5a5">加载失败：'+esc(e.message)+'（请检查 Admin Token 是否正确）</div>';
+    document.getElementById('msg').textContent='';
+  });
+}
+function exportDetailJson(){
+  if(!currentDetail)return;
+  const b=new Blob([JSON.stringify(currentDetail,null,2)],{type:'application/json;charset=utf-8'});
+  const u=URL.createObjectURL(b);const a=document.createElement('a');
+  a.href=u;a.download='household_profile_'+currentDetail.profile.household_id+'.json';
+  document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(u);
+}
+initStateFromUrl();
+renderView();
 </script></body></html>
 """

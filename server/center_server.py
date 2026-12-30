@@ -56,10 +56,10 @@ DEFAULT_ONLINE_WINDOW_MS = 180_000
 
 try:
     from .analytics import ANALYTICS_INDEXES_SQL, ANALYTICS_TABLES_SQL, AnalyticsManager, fact_row_tuple
-    from .analytics_pages import ANALYTICS_HTML, REPORT_HTML
+    from .analytics_pages import ANALYTICS_HTML, HOUSEHOLDS_HTML, REPORT_HTML
 except ImportError:
     from analytics import ANALYTICS_INDEXES_SQL, ANALYTICS_TABLES_SQL, AnalyticsManager, fact_row_tuple
-    from analytics_pages import ANALYTICS_HTML, REPORT_HTML
+    from analytics_pages import ANALYTICS_HTML, HOUSEHOLDS_HTML, REPORT_HTML
 
 ALLOWED_TABLES = {
     "viewer_seconds",
@@ -590,6 +590,7 @@ class CenterApp:
             self._ensure_column(conn, "households", "config_json", "TEXT NOT NULL DEFAULT '{}'")
             self._ensure_column(conn, "commands", "lease_until_ms", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column(conn, "commands", "result_json", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "channel_catalog", "genre", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(conn, "commands", "attempts", "INTEGER NOT NULL DEFAULT 0")
             for stmt in INDEXES_SQL.split(";"):
                 stmt = stmt.strip()
@@ -1284,7 +1285,7 @@ class CenterApp:
             counts[table_name] = len(items)
 
         fact_rows: list[tuple[Any, ...]] = []
-        cat_rows: list[tuple[str, str, int]] = []
+        cat_rows: list[tuple[str, str, int, str]] = []
         for r in (tables.get("viewer_seconds") or []):
             ft = fact_row_tuple(device_id, household_id, r)
             if ft is not None:
@@ -1292,7 +1293,8 @@ class CenterApp:
         for r in (tables.get("playback_segments") or []):
             cid_v, cn_v = r.get("channel_id"), r.get("channel_name")
             if cid_v is not None and cn_v is not None and str(cid_v).strip() and str(cn_v).strip():
-                cat_rows.append((str(cid_v).strip()[:80], str(cn_v).strip()[:80], ts))
+                g_v = str(r.get("genre") or "").strip()[:24]
+                cat_rows.append((str(cid_v).strip()[:80], str(cn_v).strip()[:80], ts, g_v))
 
         # Atomic file archival with unique temp names (audit copy; canonical data is in SQLite).
         if self.archive_batches:
@@ -1352,11 +1354,12 @@ class CenterApp:
                     "INSERT INTO server_counters(k,v) VALUES ('analytics_fact_rev',1) "
                     "ON CONFLICT(k) DO UPDATE SET v=v+1"
                 )
-            for ck, cn, cts in cat_rows:
+            for ck, cn, cts, cg in cat_rows:
                 conn.execute(
-                    "INSERT INTO channel_catalog(channel_key,channel_name,updated_at_ms) VALUES (?,?,?) "
-                    "ON CONFLICT(channel_key) DO UPDATE SET channel_name=excluded.channel_name, updated_at_ms=excluded.updated_at_ms",
-                    (ck, cn, cts),
+                    "INSERT INTO channel_catalog(channel_key,channel_name,updated_at_ms,genre) VALUES (?,?,?,?) "
+                    "ON CONFLICT(channel_key) DO UPDATE SET channel_name=excluded.channel_name, updated_at_ms=excluded.updated_at_ms, "
+                    "genre=CASE WHEN excluded.genre != '' THEN excluded.genre ELSE channel_catalog.genre END",
+                    (ck, cn, cts, cg),
                 )
             conn.execute(
                 "INSERT INTO device_counters(device_id,batch_count,row_count,last_batch_at_ms) VALUES (?,1,?,?) "
@@ -1867,6 +1870,8 @@ class CenterHandler(BaseHTTPRequestHandler):
                     return self._send(200, ANALYTICS_HTML.encode("utf-8"), "text/html; charset=utf-8")
                 if path == "/report":
                     return self._send(200, REPORT_HTML.encode("utf-8"), "text/html; charset=utf-8")
+                if path == "/households":
+                    return self._send(200, HOUSEHOLDS_HTML.encode("utf-8"), "text/html; charset=utf-8")
                 if path == "/api/health":
                     return self._json({"ok": True, "service": "pineameter-center", "server_time_ms": now_ms()})
                 if path == "/api/admin/overview":
@@ -1916,6 +1921,21 @@ class CenterHandler(BaseHTTPRequestHandler):
                     self._require_admin()
                     an = self.app.analytics
                     try:
+                        if path == "/api/admin/analytics/households":
+                            limit_q = int((qs.get("limit") or ["30"])[0] or 30)
+                            offset_q = max(0, int((qs.get("offset") or ["0"])[0] or 0))
+                            return self._json(an.households_list(
+                                hours=self._qs_int(qs, "hours", 24, 1, 336),
+                                limit=max(1, min(100, limit_q)), offset=offset_q,
+                                q=((qs.get("q") or [None])[0] or None),
+                                sort=((qs.get("sort") or ["watch_desc"])[0] or "watch_desc"),
+                                tag=((qs.get("tag") or [None])[0] or None),
+                            ))
+                        if path == "/api/admin/analytics/households/detail":
+                            hid_q = str((qs.get("household_id") or [""])[0] or "")
+                            if not hid_q:
+                                raise ValueError("household_id required")
+                            return self._json(an.household_detail(hid_q, hours=self._qs_int(qs, "hours", 24, 1, 336)))
                         if path == "/api/admin/analytics/overview":
                             return self._json(an.overview(window_s=self._qs_int(qs, "window_s", 60, 5, 3600)))
                         if path == "/api/admin/analytics/channels/now":

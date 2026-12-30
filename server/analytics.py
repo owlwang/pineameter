@@ -69,6 +69,36 @@ CREATE TABLE IF NOT EXISTS channel_catalog (
     channel_name TEXT NOT NULL,
     updated_at_ms INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS rollup_hh_hour (
+    household_id TEXT NOT NULL,
+    hour_ts INTEGER NOT NULL,
+    present_person_s INTEGER NOT NULL DEFAULT 0,
+    active_seconds INTEGER NOT NULL DEFAULT 0,
+    facing_person_s INTEGER NOT NULL DEFAULT 0,
+    phone_gaze_person_s INTEGER NOT NULL DEFAULT 0,
+    dist_sum REAL NOT NULL DEFAULT 0,
+    dist_cnt INTEGER NOT NULL DEFAULT 0,
+    p_sit INTEGER NOT NULL DEFAULT 0,
+    p_stand INTEGER NOT NULL DEFAULT 0,
+    p_lie INTEGER NOT NULL DEFAULT 0,
+    p_post_other INTEGER NOT NULL DEFAULT 0,
+    e_happy INTEGER NOT NULL DEFAULT 0,
+    e_neutral INTEGER NOT NULL DEFAULT 0,
+    e_surp INTEGER NOT NULL DEFAULT 0,
+    e_sad INTEGER NOT NULL DEFAULT 0,
+    e_frown INTEGER NOT NULL DEFAULT 0,
+    e_expr_other INTEGER NOT NULL DEFAULT 0,
+    top_channel_key TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (household_id, hour_ts)
+);
+CREATE TABLE IF NOT EXISTS rollup_hh_channel_hour (
+    household_id TEXT NOT NULL,
+    hour_ts INTEGER NOT NULL,
+    channel_key TEXT NOT NULL,
+    viewer_person_s INTEGER NOT NULL DEFAULT 0,
+    active_seconds INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (household_id, hour_ts, channel_key)
+);
 """
 
 # Note: no semicolons inside SQL comments below (INDEXES_SQL is split on ';').
@@ -79,7 +109,37 @@ CREATE INDEX IF NOT EXISTS idx_fact_vs_ch_ts ON fact_viewer_second(channel_key, 
 ;
 CREATE INDEX IF NOT EXISTS idx_rollup_minute ON rollup_minute_channel(minute_ts)
 ;
+CREATE INDEX IF NOT EXISTS idx_rollup_hh_ch_hh ON rollup_hh_channel_hour(household_id, hour_ts)
+;
+CREATE INDEX IF NOT EXISTS idx_rollup_hh_hour_ts ON rollup_hh_hour(hour_ts)
+;
 """
+
+HH_HOUR_COLS = (
+    "household_id", "hour_ts", "present_person_s", "active_seconds", "facing_person_s",
+    "phone_gaze_person_s", "dist_sum", "dist_cnt", "p_sit", "p_stand", "p_lie", "p_post_other",
+    "e_happy", "e_neutral", "e_surp", "e_sad", "e_frown", "e_expr_other", "top_channel_key",
+)
+HH_CH_HOUR_COLS = ("household_id", "hour_ts", "channel_key", "viewer_person_s", "active_seconds")
+ROLLUP_MIN_COLS = (
+    "minute_ts", "channel_key", "viewer_person_s", "facing_person_s", "gaze_tv_person_s", "phone_gaze_person_s",
+    "dist_sum", "dist_cnt", "p_sit", "p_stand", "p_lie", "p_post_other",
+    "e_happy", "e_neutral", "e_surp", "e_sad", "e_frown", "e_expr_other",
+    "viewers_distinct", "household_cnt", "device_cnt", "peak_concurrent",
+)
+
+GENRE_ZH = {
+    "news": "新闻资讯", "drama": "电视剧", "variety": "综艺娱乐", "sports": "体育赛事",
+    "kids": "少儿动画", "movie": "电影", "general": "综合频道", "": "未分类",
+}
+
+DAYPART_DEFS = [
+    ("morning", "早间（06-09点）", 6, 9),
+    ("midday", "午间（11-14点）", 11, 14),
+    ("afternoon", "下午（14-17点）", 14, 17),
+    ("prime", "晚间黄金档（19-22点）", 19, 22),
+    ("night", "深夜（22-02点）", 22, 26),
+]
 
 POSTURE_KEYS = (("p_sit", "sitting"), ("p_stand", "standing"), ("p_lie", "lying"), ("p_post_other", "other"))
 EXPR_KEYS = (
@@ -211,18 +271,29 @@ class AnalyticsManager:
         with self._rollup_lock:
             rev_now = self._fact_rev()
             now_m = time.monotonic()
-            # Refresh iff new fact data arrived (rev changed) or periodic re-check elapsed; zero stale reads.
             last_rev = getattr(self, "_last_rollup_rev", -1)
+            last_hh_rev = getattr(self, "_last_hh_rollup_rev", -1)
             last_mono = getattr(self, "_last_refresh_mono", 0.0)
-            if not force and rev_now == last_rev and (now_m - last_mono) < 5.0:
-                return
-            t_deadline = now_m + 3.0
-            for i in range(40):
-                more = self._refresh_chunk(force=force)
-                self._last_refresh_mono = time.monotonic()
-                if not more or time.monotonic() > t_deadline:
-                    break
-            self._last_rollup_rev = self._fact_rev()
+            need_min = force or rev_now != last_rev or (now_m - last_mono) >= 5.0
+            need_hh = force or rev_now != last_hh_rev or (now_m - getattr(self, "_last_hh_refresh_mono", 0.0)) >= 5.0
+
+            if need_min:
+                t_deadline = now_m + 3.0
+                for _ in range(40):
+                    more = self._refresh_chunk(force=force)
+                    self._last_refresh_mono = time.monotonic()
+                    if not more or time.monotonic() > t_deadline:
+                        break
+                self._last_rollup_rev = self._fact_rev()
+
+            if need_hh:
+                t_deadline2 = time.monotonic() + 3.0
+                for _ in range(40):
+                    more_h = self._refresh_hh_chunk(force=force)
+                    self._last_hh_refresh_mono = time.monotonic()
+                    if not more_h or time.monotonic() > t_deadline2:
+                        break
+                self._last_hh_rollup_rev = self._fact_rev()
 
     def _refresh_chunk(self, force: bool = False) -> bool:
         """Recompute minute rollups idempotently (including current partial minute from fact)."""
@@ -323,18 +394,127 @@ class AnalyticsManager:
 
         return bool(self.app._submit_write(_tx))
 
+    def _refresh_hh_chunk(self, force: bool = False) -> bool:
+        """Idempotent window recompute of household hour rollups from fact_viewer_second."""
+
+        def _tx(conn: sqlite3.Connection) -> bool:
+            now_s = int(time.time())
+            cur_hour_end = (now_s // 3600) * 3600 + 3600
+            r_done = conn.execute("SELECT v FROM server_counters WHERE k='analytics_hh_rollup_hour_done'").fetchone()
+            done_h = int(r_done[0]) if r_done else 0
+            bounds = conn.execute("SELECT MIN(ts_sec), MAX(ts_sec) FROM fact_viewer_second").fetchone()
+            if not bounds or bounds[1] is None:
+                return False
+            first_h = (int(bounds[0]) // 3600) * 3600
+            last_fact_h = (int(bounds[1]) // 3600) * 3600
+            target_end = min(cur_hour_end, last_fact_h + 3600)
+
+            if done_h <= 0:
+                start_h = first_h
+            else:
+                # Clamp to first fact hour so pre-seeded history outside fact range is never deleted
+                start_h = max(first_h, min(done_h, target_end) - 4 * 3600)
+            chunk_end = min(target_end, start_h + 4 * 3600)
+            if chunk_end <= start_h:
+                conn.execute("INSERT OR REPLACE INTO server_counters(k,v) VALUES ('analytics_hh_rollup_hour_done', ?)", (int(max(done_h, target_end)),))
+                return False
+
+            s_sec, e_sec = int(start_h), int(chunk_end)
+            conn.execute("DELETE FROM rollup_hh_hour WHERE hour_ts >= ? AND hour_ts < ?", (s_sec, e_sec))
+            conn.execute("DELETE FROM rollup_hh_channel_hour WHERE hour_ts >= ? AND hour_ts < ?", (s_sec, e_sec))
+
+            ch_rows = conn.execute(
+                """
+                SELECT household_id, CAST(ts_sec/3600 AS INTEGER)*3600 AS hour_ts, channel_key,
+                    SUM(CASE WHEN present=1 THEN 1 ELSE 0 END) AS vps,
+                    COUNT(DISTINCT CASE WHEN present=1 THEN ts_sec END) AS act_s
+                FROM fact_viewer_second
+                WHERE ts_sec >= ? AND ts_sec < ?
+                GROUP BY household_id, hour_ts, channel_key
+                """,
+                (s_sec, e_sec),
+            ).fetchall()
+
+            hh_rows = conn.execute(
+                """
+                SELECT household_id, CAST(ts_sec/3600 AS INTEGER)*3600 AS hour_ts,
+                    SUM(CASE WHEN present=1 THEN 1 ELSE 0 END) AS pps,
+                    COUNT(DISTINCT CASE WHEN present=1 THEN ts_sec END) AS act_s,
+                    SUM(CASE WHEN present=1 AND facing_tv=1 THEN 1 ELSE 0 END) AS fps,
+                    SUM(CASE WHEN present=1 AND gaze_target='phone' THEN 1 ELSE 0 END) AS pps_phone,
+                    SUM(CASE WHEN present=1 AND distance_m IS NOT NULL THEN distance_m ELSE 0 END) AS dsum,
+                    SUM(CASE WHEN present=1 AND distance_m IS NOT NULL THEN 1 ELSE 0 END) AS dcnt,
+                    SUM(CASE WHEN present=1 AND posture='sitting' THEN 1 ELSE 0 END) AS p_sit,
+                    SUM(CASE WHEN present=1 AND posture='standing' THEN 1 ELSE 0 END) AS p_stand,
+                    SUM(CASE WHEN present=1 AND posture='lying' THEN 1 ELSE 0 END) AS p_lie,
+                    SUM(CASE WHEN present=1 AND posture NOT IN ('sitting','standing','lying') THEN 1 ELSE 0 END) AS p_oth,
+                    SUM(CASE WHEN present=1 AND expression='happy' THEN 1 ELSE 0 END) AS e_hap,
+                    SUM(CASE WHEN present=1 AND expression='neutral' THEN 1 ELSE 0 END) AS e_neu,
+                    SUM(CASE WHEN present=1 AND expression='surprised' THEN 1 ELSE 0 END) AS e_sur,
+                    SUM(CASE WHEN present=1 AND expression='sad' THEN 1 ELSE 0 END) AS e_sad,
+                    SUM(CASE WHEN present=1 AND expression='frown' THEN 1 ELSE 0 END) AS e_frw,
+                    SUM(CASE WHEN present=1 AND expression NOT IN ('happy','neutral','surprised','sad','frown') THEN 1 ELSE 0 END) AS e_oth
+                FROM fact_viewer_second
+                WHERE ts_sec >= ? AND ts_sec < ?
+                GROUP BY household_id, hour_ts
+                """,
+                (s_sec, e_sec),
+            ).fetchall()
+
+            top_ch_map: dict[tuple[str, int], tuple[str, int]] = {}
+            ch_ins = []
+            for r in ch_rows:
+                hid, h_ts, ch = str(r[0]), int(r[1]), str(r[2])
+                vps, act_s = int(r[3] or 0), int(r[4] or 0)
+                ch_ins.append((hid, h_ts, ch, vps, act_s))
+                key = (hid, h_ts)
+                prev = top_ch_map.get(key)
+                if prev is None or vps > prev[1]:
+                    top_ch_map[key] = (ch, vps)
+
+            hh_ins = []
+            for r in hh_rows:
+                hid, h_ts = str(r[0]), int(r[1])
+                hh_ins.append((
+                    hid, h_ts, int(r[2] or 0), int(r[3] or 0), int(r[4] or 0), int(r[5] or 0),
+                    float(r[6] or 0.0), int(r[7] or 0),
+                    int(r[8] or 0), int(r[9] or 0), int(r[10] or 0), int(r[11] or 0),
+                    int(r[12] or 0), int(r[13] or 0), int(r[14] or 0), int(r[15] or 0), int(r[16] or 0), int(r[17] or 0),
+                    top_ch_map.get((hid, h_ts), ("", 0))[0],
+                ))
+
+            if ch_ins:
+                conn.executemany(
+                    f"INSERT INTO rollup_hh_channel_hour ({','.join(HH_CH_HOUR_COLS)}) VALUES (?,?,?,?,?)",
+                    ch_ins,
+                )
+            if hh_ins:
+                conn.executemany(
+                    f"INSERT INTO rollup_hh_hour ({','.join(HH_HOUR_COLS)}) VALUES (" + ",".join(["?"] * 19) + ")",
+                    hh_ins,
+                )
+            next_done = max(done_h, int(chunk_end))
+            conn.execute("INSERT OR REPLACE INTO server_counters(k,v) VALUES ('analytics_hh_rollup_hour_done', ?)", (next_done,))
+            return int(chunk_end) < target_end
+
+        return bool(self.app._submit_write(_tx))
+
     def rebuild_all_rollups(self) -> dict[str, Any]:
-        """Full rebuild: clear rollups and recompute every minute from fact_viewer_second."""
+        """Full rebuild of all rollup tables from fact_viewer_second."""
         def _reset_tx(conn: sqlite3.Connection):
             conn.execute("DELETE FROM rollup_minute_channel")
+            conn.execute("DELETE FROM rollup_hh_hour")
+            conn.execute("DELETE FROM rollup_hh_channel_hour")
             conn.execute("INSERT OR REPLACE INTO server_counters(k,v) VALUES ('analytics_rollup_minute_done', 0)")
+            conn.execute("INSERT OR REPLACE INTO server_counters(k,v) VALUES ('analytics_hh_rollup_hour_done', 0)")
             return True
 
         self.app._submit_write(_reset_tx)
         with self._rollup_lock:
-            for _ in range(1000):
-                more = self._refresh_chunk(force=False)
-                if not more:
+            for _ in range(500):
+                m1 = self._refresh_chunk(force=False)
+                m2 = self._refresh_hh_chunk(force=False)
+                if not m1 and not m2:
                     break
         with self.app._db(write=False) as conn:
             n = conn.execute("SELECT COUNT(*) FROM rollup_minute_channel").fetchone()[0]
@@ -783,4 +963,306 @@ class AnalyticsManager:
             "busiest_hours": hm_rows_desc,
             "profiles": pf["profiles"][:12],
             "definitions": ov["definitions"],
+        }
+
+
+    # ---------------- Household profile analytics ----------------
+
+    @staticmethod
+    def _daypart_for_hour(h: int) -> str:
+        h = int(h) % 24
+        if 6 <= h < 9:
+            return "morning"
+        if 11 <= h < 14:
+            return "midday"
+        if 14 <= h < 17:
+            return "afternoon"
+        if 19 <= h < 22:
+            return "prime"
+        if h >= 22 or h < 2:
+            return "night"
+        return "other"
+
+    def _tags_for_summary(self, s: dict[str, Any]) -> list[dict[str, str]]:
+        """Deterministic threshold-based tags with explanations (no LLM guessing)."""
+        tags: list[dict[str, str]] = []
+        dp = {d["key"]: d["pct"] for d in s.get("dayparts", [])}
+        dp_all = s.get("daypart_pcts", {})
+        wh = max(1.0, float(s.get("window_hours", 24.0)))
+        active_h = float(s.get("active_hours_total", 0.0))
+        daily_h = active_h / (wh / 24.0)
+
+        if s.get("top1_share_pct", 0) >= 40 and s.get("top_channels"):
+            tc0 = s["top_channels"][0]["label"]
+            tags.append({"tag": "头部频道忠实", "why": f"最常看频道「{tc0}」占该户已识别频道收视 {s['top1_share_pct']:.1f}%（阈值≥40%）"})
+        if dp.get("prime", 0) >= 40:
+            tags.append({"tag": "晚间黄金档偏好", "why": f"19~22 点收视占比 {dp['prime']:.1f}%（阈值≥40%）"})
+        if dp.get("morning", 0) >= 25:
+            tags.append({"tag": "早间收视习惯", "why": f"06~09 点收视占比 {dp['morning']:.1f}%（阈值≥25%）"})
+        if dp.get("night", 0) >= 22:
+            tags.append({"tag": "偏深夜收看", "why": f"22 点至次日凌晨 2 点收视占比 {dp['night']:.1f}%（阈值≥22%）"})
+        day_p = dp.get("midday", 0) + dp.get("afternoon", 0) + dp_all.get("other", 0) * 0.3
+        if (dp.get("midday", 0) + dp.get("afternoon", 0)) >= 35:
+            tags.append({"tag": "白天时段活跃", "why": f"午间与下午时段收视占比合计 {dp.get('midday',0) + dp.get('afternoon',0):.1f}%（阈值≥35%）"})
+        if daily_h >= 1.6:
+            tags.append({"tag": "高时长收视户", "why": f"日均有人在看时长约 {daily_h:.1f} 小时/天（阈值≥1.6h/天）"})
+        elif 0 < daily_h <= 0.45:
+            tags.append({"tag": "轻度短时收看", "why": f"日均有人在看时长约 {daily_h:.2f} 小时/天（阈值≤0.45h/天）"})
+
+        pp = s.get("posture_pct", {})
+        ep = s.get("expression_pct", {})
+        if pp.get("lying", 0) >= 20:
+            tags.append({"tag": "偏好躺卧观看", "why": f"躺卧姿态占观众·秒 {pp['lying']:.1f}%（阈值≥20%）"})
+        if ep.get("happy", 0) >= 34:
+            tags.append({"tag": "观看情绪偏愉悦", "why": f"「开心」表情占比 {ep['happy']:.1f}%（阈值≥34%）"})
+        if ep.get("neutral", 0) >= 62:
+            tags.append({"tag": "平静专注型情绪", "why": f"「平静」表情占比 {ep['neutral']:.1f}%（阈值≥62%）"})
+        if s.get("phone_gaze_pct", 0) >= 24:
+            tags.append({"tag": "手机分心偏多", "why": f"看手机视线占比 {s['phone_gaze_pct']:.1f}%（阈值≥24%）"})
+        elif s.get("phone_gaze_pct", 100) <= 12 and s.get("facing_tv_pct", 0) >= 55:
+            tags.append({"tag": "少看手机高专注", "why": f"看手机占比仅 {s['phone_gaze_pct']:.1f}%（≤12%）且面向屏幕率 {s['facing_tv_pct']:.1f}%（≥55%）"})
+        return tags[:6]
+
+    def _build_hh_summary(
+        self, hid: str, hname: str, rows: list[dict], ch_map: dict[str, int],
+        labels: dict, genres: dict, window_hours: float,
+    ) -> dict[str, Any]:
+        pps = sum(int(r["present_person_s"] or 0) for r in rows)
+        act_s = sum(int(r["active_seconds"] or 0) for r in rows)
+        face_s = sum(int(r["facing_person_s"] or 0) for r in rows)
+        phone_s = sum(int(r["phone_gaze_person_s"] or 0) for r in rows)
+        dsum = sum(float(r["dist_sum"] or 0) for r in rows)
+        dcnt = sum(int(r["dist_cnt"] or 0) for r in rows)
+        p_keys = ["p_sit", "p_stand", "p_lie", "p_post_other"]
+        e_keys = ["e_happy", "e_neutral", "e_surp", "e_sad", "e_frown", "e_expr_other"]
+        denom_pe = max(1, pps)
+
+        posture_pct = {
+            label: pct(sum(int(r[k] or 0) for r in rows), denom_pe)
+            for k, label in zip(p_keys, ("sitting", "standing", "lying", "other"))
+        }
+        expression_pct = {
+            label: pct(sum(int(r[k] or 0) for r in rows), denom_pe)
+            for k, label in zip(e_keys, ("happy", "neutral", "surprised", "sad", "frown", "other"))
+        }
+
+        alloc_hh = allocate_100_pct([(c, v) for c, v in ch_map.items() if c != UNLOCKED_KEY])
+        ch_sorted = sorted(((c, v) for c, v in ch_map.items() if c != UNLOCKED_KEY), key=lambda kv: (-kv[1], kv[0]))
+        top_channels = [
+            {
+                "channel_key": c, "label": self.label_for(c, labels),
+                "share_pct": alloc_hh.get(c, 0.0),
+                "viewer_hours": round(v / 3600.0, 2),
+            }
+            for c, v in ch_sorted[:4]
+        ]
+
+        g_sums: dict[str, float] = {}
+        for c, v in ch_map.items():
+            if c == UNLOCKED_KEY:
+                continue
+            g = genres.get(c) or "general"
+            g_sums[g] = g_sums.get(g, 0.0) + float(v)
+        g_alloc = allocate_100_pct(list(g_sums.items()))
+        genre_prefs = [
+            {"genre": g, "label": GENRE_ZH.get(g, g), "share_pct": g_alloc.get(g, 0.0)}
+            for g, _ in sorted(g_sums.items(), key=lambda kv: -kv[1])
+        ][:5]
+
+        n_days = max(1.0, window_hours / 24.0)
+        hour_active_s = [0] * 24
+        hour_people_s = [0] * 24
+        dp_sums: dict[str, float] = {}
+        for r in rows:
+            h_ts = int(r["hour_ts"])
+            local_h = time.localtime(h_ts).tm_hour
+            hour_active_s[local_h] += int(r["active_seconds"] or 0)
+            hour_people_s[local_h] += int(r["present_person_s"] or 0)
+            dp_key = self._daypart_for_hour(local_h)
+            dp_sums[dp_key] = dp_sums.get(dp_key, 0.0) + float(r["present_person_s"] or 0)
+
+        hourly_curve = []
+        for h in range(24):
+            act_avg = hour_active_s[h] / n_days
+            hourly_curve.append({
+                "hour": h,
+                "label": f"{h:02d}:00",
+                "avg_active_s": round(act_avg, 1),
+                "avg_people": round((hour_people_s[h] / n_days) / 3600.0, 3),
+            })
+        max_hour_act = max(hour_active_s) if max(hour_active_s) > 0 else 1
+        hour_intensity = [round(x / float(max_hour_act), 3) for x in hour_active_s]
+
+        daypart_pcts = {k: pct(v, float(pps)) for k, v in dp_sums.items()}
+        dayparts = [{"key": dk, "label": dlabel, "pct": daypart_pcts.get(dk, 0.0)} for dk, dlabel, _, _ in DAYPART_DEFS]
+        if daypart_pcts.get("other", 0.0) > 0:
+            dayparts.append({"key": "other", "label": "其它时段", "pct": daypart_pcts["other"]})
+        alloc_dp = allocate_100_pct([(d["key"], d["pct"]) for d in dayparts])
+        for d in dayparts:
+            d["pct"] = alloc_dp.get(d["key"], 0.0)
+
+        peak_item = max(hourly_curve, key=lambda x: (x["avg_active_s"], -x["hour"])) if act_s > 0 else None
+        top_dp = max(dayparts, key=lambda d: d["pct"]) if act_s > 0 else None
+        top1_ch = top_channels[0] if top_channels else None
+
+        summary = {
+            "household_id": hid,
+            "name": hname or hid,
+            "viewer_hours": round(pps / 3600.0, 2),
+            "active_hours_total": round(act_s / 3600.0, 2),
+            "daily_active_hours": round(act_s / (3600.0 * n_days), 2),
+            "avg_people_when_active": round(pps / float(act_s), 2) if act_s else 0.0,
+            "window_hours": round(window_hours, 2),
+            "facing_tv_pct": pct(face_s, pps),
+            "phone_gaze_pct": pct(phone_s, pps),
+            "avg_distance_m": round(dsum / float(dcnt), 2) if dcnt else None,
+            "top_channels": top_channels,
+            "top1_share_pct": (top1_ch["share_pct"] if top1_ch else 0.0) or 0.0,
+            "top_channel_label": top1_ch["label"] if top1_ch else "-",
+            "genre_prefs": genre_prefs,
+            "hourly_curve": hourly_curve,
+            "hour_intensity": hour_intensity,
+            "dayparts": dayparts,
+            "daypart_pcts": daypart_pcts,
+            "posture_pct": posture_pct,
+            "expression_pct": expression_pct,
+            "posture_top": _top_dist(posture_pct, POSTURE_ZH, 100.0, 2),
+            "expression_top": _top_dist(expression_pct, EXPR_ZH, 100.0, 2),
+            "peak_hour_label": (peak_item["label"] + f"（日均活跃 {peak_item['avg_active_s']/60.0:.0f} 分钟）") if peak_item else "暂无",
+            "peak_hour_h": peak_item["hour"] if peak_item else None,
+            "dominant_daypart_label": (f"{top_dp['label']}（占 {top_dp['pct']:.0f}%）" if top_dp and top_dp["pct"] > 0 else "暂无"),
+        }
+        tag_objs = self._tags_for_summary(summary)
+        summary["tags"] = [t["tag"] for t in tag_objs]
+        summary["tag_details"] = tag_objs
+        return summary
+
+    def _query_hh_rollups(self, from_ts: int, to_ts: int) -> tuple[dict[str, list[dict]], dict[str, dict[str, int]], dict[str, str], dict, dict]:
+        s_h = (int(from_ts) // 3600) * 3600
+        e_h = ((int(to_ts) + 3599) // 3600) * 3600
+        with self.app._db(write=False) as conn:
+            hh_names = {r[0]: r[1] for r in conn.execute("SELECT id, name FROM households").fetchall()}
+            labels = self.labels_map(conn)
+            genres = {r[0]: r[1] for r in conn.execute("SELECT channel_key, COALESCE(genre,'') FROM channel_catalog").fetchall()}
+            hh_group: dict[str, list[dict]] = {}
+            for r in conn.execute("SELECT * FROM rollup_hh_hour WHERE hour_ts >= ? AND hour_ts < ? ORDER BY household_id, hour_ts", (s_h, e_h)).fetchall():
+                d = dict(r)
+                hh_group.setdefault(str(d["household_id"]), []).append(d)
+            ch_group: dict[str, dict[str, int]] = {}
+            for r in conn.execute(
+                "SELECT household_id, channel_key, SUM(viewer_person_s) AS vps FROM rollup_hh_channel_hour WHERE hour_ts >= ? AND hour_ts < ? GROUP BY household_id, channel_key",
+                (s_h, e_h),
+            ).fetchall():
+                hid = str(r[0])
+                ch_group.setdefault(hid, {})[str(r[1])] = ch_group.get(hid, {}).get(str(r[1]), 0) + int(r[2] or 0)
+        return hh_group, ch_group, labels, genres, hh_names
+
+    def households_list(
+        self, hours: int = 24, limit: int = 30, offset: int = 0,
+        q: str | None = None, sort: str = "watch_desc", tag: str | None = None,
+    ) -> dict[str, Any]:
+        self.refresh_rollups()
+        hours = max(1, min(24 * 14, int(hours)))
+        limit = max(1, min(100, int(limit)))
+        offset = max(0, int(offset))
+        with self.app._db(write=False) as conn:
+            _, max_ts = self._fact_bounds(conn)
+        to_ts = int(max_ts) + 1 if max_ts is not None else int(time.time())
+        from_ts = to_ts - hours * 3600
+        window_hours = max(1.0, (to_ts - from_ts) / 3600.0)
+
+        hh_group, ch_group, labels, genres, hh_names = self._query_hh_rollups(from_ts, to_ts)
+        items = []
+        for hid, rows in hh_group.items():
+            s = self._build_hh_summary(hid, hh_names.get(hid, hid), rows, ch_group.get(hid, {}), labels, genres, window_hours)
+            if q:
+                qs = q.strip().lower()
+                if qs and qs not in s["name"].lower() and qs not in s["household_id"].lower():
+                    continue
+            items.append(s)
+
+        all_tags = sorted({t for s in items for t in s["tags"]})
+        if tag:
+            t_filter = tag.strip()
+            items = [s for s in items if t_filter in s["tags"]]
+
+        if sort == "active_hours":
+            items.sort(key=lambda s: (-s["active_hours_total"], s["household_id"]))
+        elif sort == "people_scale":
+            items.sort(key=lambda s: (-s["avg_people_when_active"], -s["active_hours_total"]))
+        elif sort == "phone_high":
+            items.sort(key=lambda s: (-s["phone_gaze_pct"], -s["active_hours_total"]))
+        elif sort == "happy_high":
+            items.sort(key=lambda s: (-s["expression_pct"].get("happy", 0), -s["active_hours_total"]))
+        else:
+            items.sort(key=lambda s: (-s["daily_active_hours"], -s["viewer_hours"], s["household_id"]))
+
+        total = len(items)
+        page_items = items[offset:offset + limit]
+        for s in page_items:
+            s.pop("hourly_curve", None)
+        return {
+            "ok": True,
+            "mock_mode": bool(getattr(self.app, "mock_mode", False)),
+            "hours": hours,
+            "from_ts": from_ts,
+            "to_ts": to_ts,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "all_tags": all_tags,
+            "sort": sort,
+            "tag": tag or "",
+            "q": q or "",
+            "items": page_items,
+            "definitions": {
+                "daily_active_hours": "有人在场观看的小时数合计 ÷ 窗口天数（与家里有几个人同时看无关）",
+                "avg_people_when_active": "观众·秒 ÷ 有人在看秒数（有人看时平均几个人一起看）",
+                "hour_intensity": "24 小时各小时平均活跃时长 ÷ 该户自身最高峰小时的值（0~1 之间，用于横向比较每户作息高低峰形状）",
+            },
+        }
+
+    def household_detail(self, household_id: str, hours: int = 24) -> dict[str, Any]:
+        self.refresh_rollups()
+        hid = str(household_id or "").strip()
+        hours = max(1, min(24 * 14, int(hours)))
+        with self.app._db(write=False) as conn:
+            _, max_ts = self._fact_bounds(conn)
+        to_ts = int(max_ts) + 1 if max_ts is not None else int(time.time())
+        from_ts = to_ts - hours * 3600
+        window_hours = max(1.0, (to_ts - from_ts) / 3600.0)
+
+        hh_group, ch_group, labels, genres, hh_names = self._query_hh_rollups(from_ts, to_ts)
+        rows = hh_group.get(hid)
+        if rows is None:
+            with self.app._db(write=False) as conn:
+                r_hname = conn.execute("SELECT name FROM households WHERE id=?", (hid,)).fetchone()
+            if r_hname is None:
+                raise ValueError("household not found: " + hid)
+            rows, ch_map = [], {}
+            hname = str(r_hname[0] or hid)
+        else:
+            ch_map = ch_group.get(hid, {})
+            hname = hh_names.get(hid, hid)
+
+        s = self._build_hh_summary(hid, hname, rows, ch_map, labels, genres, window_hours)
+        alloc_all = allocate_100_pct([(cc, vv) for cc, vv in ch_map.items() if cc != UNLOCKED_KEY])
+        ch_all = [
+            {
+                "channel_key": c,
+                "label": self.label_for(c, labels),
+                "share_pct": alloc_all.get(c, 0.0) if c != UNLOCKED_KEY else None,
+                "viewer_hours": round(v / 3600.0, 2),
+            }
+            for c, v in sorted(ch_map.items(), key=lambda kv: -kv[1])
+        ]
+        return {
+            "ok": True,
+            "mock_mode": bool(getattr(self.app, "mock_mode", False)),
+            "hours": hours,
+            "from_ts": from_ts,
+            "to_ts": to_ts,
+            "profile": s,
+            "all_channels": ch_all,
+            "tag_rules_note": "标签全部由确定性阈值规则计算，tag_details 中给出每条标签的具体依据数字，可由该户聚合数据复核。",
         }
