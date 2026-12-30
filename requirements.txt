@@ -1,0 +1,4 @@
+# Core board runtime on MaixCAM2 uses MaixPy built-ins and the Python standard library.
+# Optional accelerators for audio downsampling on desktop/server Python:
+numpy>=1.24
+scipy>=1.10

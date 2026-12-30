@@ -1,0 +1,14 @@
+{
+  "metadata": {
+    "streams": [
+      {
+        "title": "测试频道B",
+        "acrid": "ch_acrid_B",
+        "timestamps_ms": "1700000010000",
+        "result_type": "live",
+        "score": 91
+      }
+    ]
+  },
+  "status": {"msg": "Success", "version": "1.0", "code": 0}
+}

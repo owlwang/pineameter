@@ -1,0 +1,126 @@
+{
+  "camera": {
+    "width": 1280,
+    "height": 720,
+    "fps": 15
+  },
+  "audio": {
+    "capture_rate": 48000,
+    "query_rate": 16000,
+    "ring_seconds": 16,
+    "window_seconds": 7.5,
+    "boundary_window_seconds": 5.5,
+    "capture_delay_ms": 120,
+    "silence_rms_threshold": 185,
+    "silence_timeout_s": 4.5
+  },
+  "fingerprint": {
+    "lcd_steady_interval_s": 12.0,
+    "lcd_change_interval_s": 4.0,
+    "avr_search_interval_s": 4.0,
+    "avr_ad_active_interval_s": 4.0,
+    "boundary_probe_before_end_s": 3.0,
+    "boundary_probe_after_end_s": 5.0,
+    "boundary_probe_interval_s": 2.5,
+    "predicted_end_grace_s": 3.0,
+    "min_score": 60.0,
+    "channel_switch_hits": 2,
+    "ambiguous_score_gap": 5.0,
+    "min_segment_ms": 500,
+    "max_queries_per_minute": 36,
+    "lcd_enabled": true,
+    "lcd_timeout_s": 8.0
+  },
+  "sampling": {
+    "interval_normal_s": 5.0,
+    "interval_ad_focus_s": 2.5,
+    "interval_eco_s": 8.0,
+    "note_zh": "看剧常态每 5 秒观测一次（NPU 几何与 VLM 同节拍），秒级指标桶为相邻观测的保持值（ZOH）；ad_focus 加密到 2.5 秒，eco 放宽到 8 秒。",
+    "dwell_before_vlm_s": 10.0,
+    "dwell_ad_focus_s": 5.0,
+    "absence_grace_s": 20.0,
+    "dwell_bridge_s": 2.0,
+    "idle_geom_interval_s": 1.0
+  },
+  "vlm": {
+    "base_url": "https://api.modelbest.cn/v1",
+    "model_fast": "MiniCPM-V-4.7-1B",
+    "model_quality": "MiniCPM-V-4.7-35B-A3B",
+    "active_model": "fast",
+    "interval_program_s": 5.0,
+    "interval_ad_s": 2.5,
+    "timeout_s": 8.0,
+    "max_tokens": 380,
+    "circuit_failures": 3,
+    "circuit_seconds": 60.0,
+    "max_rpm": 24
+  },
+  "fusion": {
+    "gaze_ttl_s": 3.5,
+    "posture_ttl_s": 3.0,
+    "expression_ttl_s": 5.0,
+    "min_vlm_confidence": 0.5,
+    "posture_min_confidence": 0.45,
+    "posture_hold_ttl_s": 20.5,
+    "expression_hold_ttl_s": 16.5,
+    "presence_hold_ms": 1500,
+    "track_expire_ms": 2500,
+    "backfill_window_s": 5,
+    "non_tv_hysteresis_bins": 2,
+    "phone_remember_s": 4.0,
+    "co_viewing_min_people": 2,
+    "phone_min_bins_for_pickup": 3,
+    "leave_min_bins": 3,
+    "reaction_min_s": 1.0
+  },
+  "supervisor": {
+    "enabled": true,
+    "interval_s": 60.0,
+    "initial_delay_s": 35.0,
+    "tune_cooldown_s": 60.0,
+    "switch_cooldown_s": 60.0,
+    "manual_override_s": 180.0,
+    "window_seconds": 120,
+    "min_confidence": 0.55,
+    "max_runs_per_session": 100
+  },
+  "agent": {
+    "model_fast": "MiniCPM5-2B",
+    "model_deep": "MiniCPM5-15B-A2.5B",
+    "max_tool_rounds": 4,
+    "harness_max_result_chars": 3500
+  },
+  "toolsd": {
+    "host": "127.0.0.1",
+    "port": 8790,
+    "auth_token": ""
+  },
+  "cloud": {
+    "enabled": false,
+    "base_url": "",
+    "device_id": "",
+    "device_secret": "",
+    "heartbeat_interval_s": 60,
+    "sync_interval_s": 600,
+    "batch_max_rows": 500,
+    "lag_seconds": 30
+  },
+  "storage": {
+    "db_path": "/root/tv_ratings/data/ratings.db",
+    "live_state_path": "/run/tv_ratings/live_state.json",
+    "commands_path": "/run/tv_ratings/commands.jsonl",
+    "batch_commit_s": 5.0,
+    "save_debug_media": false,
+    "blur_debug_faces": true
+  },
+  "enrichment": {
+    "face_recognition_enabled": true,
+    "distance_enabled": true,
+    "face_detect_model": "/root/models/yolov8n_face.mud",
+    "face_feature_model": "/root/models/insghtface_webface_r50.mud",
+    "depth_model": "/root/models/yolo26n_depth_640x480.mud",
+    "face_compare_th": 0.85,
+    "distance_near_threshold_m": 1.2,
+    "note_zh": "全部使用板端本机预置模型：人脸特征仅写入板端 data_dir/local_faces.bin（0600）不上传；深度用 YOLO26Depth 原生米数输出。"
+  }
+}

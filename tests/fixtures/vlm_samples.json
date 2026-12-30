@@ -1,0 +1,18 @@
+[
+  {
+    "name": "clean_json",
+    "content": "{\"viewers\":[{\"id\":\"V1\",\"gaze_target\":\"tv\",\"posture\":\"sitting\",\"activity\":\"watching_tv\",\"expression\":\"neutral\",\"confidence\":0.9}]}"
+  },
+  {
+    "name": "fenced_with_brace_inside_string",
+    "content": "好的，下面是结果：\n```json\n{\"viewers\":[{\"id\":\"V1\",\"gaze_target\":\"phone\",\"posture\":\"sitting\",\"activity\":\"using_phone\",\"expression\":\"happy\",\"confidence\":0.8}],\"note\":\"包含右花括号 } 的说明\"}\n```\n请查收"
+  },
+  {
+    "name": "hallucinated_and_invalid_fields",
+    "content": "{\"viewers\":[{\"id\":\"V9\",\"gaze_target\":\"tv\",\"posture\":\"standing\",\"activity\":\"watching_tv\",\"expression\":\"happy\",\"confidence\":0.99},{\"id\":\"V1\",\"gaze_target\":\"laser_vision\",\"posture\":\"floating\",\"activity\":\"teleport\",\"expression\":\"ecstatic\",\"confidence\":true}]}"
+  },
+  {
+    "name": "duplicate_id_keeps_higher_conf",
+    "content": "{\"viewers\":[{\"id\":\"V1\",\"gaze_target\":\"tv\",\"posture\":\"sitting\",\"activity\":\"watching_tv\",\"expression\":\"neutral\",\"confidence\":0.4},{\"id\":\"V1\",\"gaze_target\":\"away\",\"posture\":\"standing\",\"activity\":\"leaving\",\"expression\":\"frown\",\"confidence\":0.85}]}"
+  }
+]

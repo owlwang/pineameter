@@ -1,0 +1,9 @@
+{
+  "metadata": {
+    "custom_streams": [
+      {"title": "测试频道A", "acrid": "ch_acrid_A", "timestamps_ms": 1700000005000, "result_type": "live", "score": 92},
+      {"title": "测试频道B", "acrid": "ch_acrid_B", "timestamps_ms": 1700000005000, "result_type": "live", "score": 90}
+    ]
+  },
+  "status": {"msg": "Success", "version": "1.0", "code": 0}
+}

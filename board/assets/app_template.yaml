@@ -1,0 +1,8 @@
+id: tv_ratings
+name: TV Ratings
+name[zh]: 收视洞察
+version: 0.1.0
+icon: icon.png
+author: Pinecone Ratings Team
+desc: Audio fingerprint and MiniCPM TV attention measurement
+desc[zh]: 音频指纹与 MiniCPM 多模态收视及广告注意力调研

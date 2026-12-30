@@ -1,0 +1,68 @@
+{
+  "_comment": "现场 3 分钟定时动作真值脚本模板（不含 ACR 也能测视觉逐秒标签一致率/F1）。以开始测量时刻为 t=0 秒，请体验者按 offset_s 执行动作并填写预期标签；评测时用 scripts/evaluate.py 计算。",
+  "version": 1,
+  "duration_s": 180,
+  "labels": {
+    "gaze_target": [
+      "tv",
+      "phone",
+      "person",
+      "away"
+    ],
+    "posture": [
+      "sitting",
+      "standing",
+      "lying"
+    ]
+  },
+  "steps": [
+    {
+      "offset_s": 0,
+      "until_s": 30,
+      "action_zh": "正常坐姿，面部朝电视方向，手自然放置",
+      "gaze_target": "tv",
+      "posture": "sitting"
+    },
+    {
+      "offset_s": 30,
+      "until_s": 60,
+      "action_zh": "坐姿，拿起手机低头看手机屏幕",
+      "gaze_target": "phone",
+      "posture": "sitting"
+    },
+    {
+      "offset_s": 60,
+      "until_s": 90,
+      "action_zh": "放下手机，坐姿转头看向旁边人或侧方",
+      "gaze_target": "person",
+      "posture": "sitting"
+    },
+    {
+      "offset_s": 90,
+      "until_s": 120,
+      "action_zh": "从沙发站起，站姿面向电视方向",
+      "gaze_target": "tv",
+      "posture": "standing"
+    },
+    {
+      "offset_s": 120,
+      "until_s": 150,
+      "action_zh": "躺下/半躺于沙发（腿伸直，身体水平）",
+      "gaze_target": "tv",
+      "posture": "lying"
+    },
+    {
+      "offset_s": 150,
+      "until_s": 180,
+      "action_zh": "坐回沙发面向电视（结束前 5 秒恢复自然坐姿）",
+      "gaze_target": "tv",
+      "posture": "sitting"
+    }
+  ],
+  "how_to_run": [
+    "1. 在板端 App 运行时导出 viewer_seconds CSV（网页点「导出 CSV」，文件位于板端 /root/tv_ratings/data/exports/）。",
+    "2. 按步骤让体验者执行动作并记录 App 的 session_id 或每步开始的 Unix 秒时间戳（用本模板生成对齐后的真值 y_true）。",
+    "3. 将 y_true / y_pred / labels 写入 JSON，运行：python3 scripts/evaluate.py --input gt_input.json --out docs/evaluation/GT-RESULT.md --title '现场动作真值评测'",
+    "4. scripts/evaluate.py 内置 confusion_metrics 会输出 accuracy、macro_f1 与每个类别的 precision/recall/f1。当前此模板未在现场执行，因此本仓库不填任何假 GT 准确率。"
+  ]
+}

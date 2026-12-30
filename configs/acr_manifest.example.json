@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "file_bucket": {
+    "name": "pineacam_ratings_ads_demo",
+    "project_name": "pineacam_ratings_avr",
+    "files": [
+      {
+        "path": "samples/ad_brandA_15s.wav",
+        "creative_id": "ad_brandA_15s_v1",
+        "kind": "ad",
+        "brand": "品牌A",
+        "title": "品牌A 15s 测试广告 v1",
+        "duration_s": 15
+      },
+      {
+        "path": "samples/ad_brandB_30s.wav",
+        "creative_id": "ad_brandB_30s_v1",
+        "kind": "ad",
+        "brand": "品牌B",
+        "title": "品牌B 30s 测试广告 v1",
+        "duration_s": 30
+      }
+    ]
+  },
+  "live_bucket": {
+    "name": "pineacam_ratings_channels_demo",
+    "project_name": "pineacam_ratings_lcd",
+    "channels": [
+      {
+        "title": "测试频道A",
+        "url": "http://127.0.0.1:8080/chA.m3u8",
+        "timeshift": false
+      }
+    ]
+  }
+}

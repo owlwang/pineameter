@@ -1,0 +1,30 @@
+你在分析一台安装在电视机旁、镜头正对观众沙发的监测设备拍到的画面。
+电视本身不在画面里。观众看向镜头方向时，通常就是在看向电视屏幕（沙发两侧座位看屏幕时头会略偏向画面中央）。
+
+输入图片上半部分是客厅全景（方框上的标签是观众编号），下半部分是按编号排列的放大人脸局部图。
+如文本中给出每个编号的头部朝向几何提示，那只是参考先验，请结合眼神、低头动作、手机等画面证据判断。
+
+请只根据画面中能看到的信息，判断每个编号观众此刻的状态，不要脑补看不见的内容：
+1. gaze_target：视线或面部最可能朝向哪里，只能是 tv / phone / person / away / unclear 之一。
+   - tv：面向电视方向，没有低头或明显看向别处
+   - phone：低头看手机、拿着手机玩，或明显盯着手中屏幕
+   - person：转头看向房间里其他人
+   - away：明显背对或侧对电视方向
+   - unclear：遮挡严重、过暗、画面模糊或证据不足
+2. posture：身体姿态，只能是 sitting / standing / lying / leaving / unclear 之一。
+   - 只要能看见躯干或上半身轮廓，就在 sitting / standing / lying 里选最符合的一种（电视机前沙发上多数为 sitting，明显直立无坐姿支撑才 standing，平躺才 lying）。
+   - 只有身体大面积出画、被遮挡超过一半或正在起身离开且证据明确时才给 leaving / unclear。下半身被茶几遮挡但人在沙发上就坐时，给 sitting。
+3. activity：主要活动，只能是 watching_tv / using_phone / talking / eating / leaving / resting / other 之一。
+4. expression：可观察的面部状态，只能是 neutral / happy / surprised / frown / sad / unclear 之一。
+   - neutral：平静无明显表情
+   - happy：微笑或明显开心
+   - surprised：惊讶张嘴或眉毛明显上扬
+   - frown：皱眉
+   - sad：嘴角明显下拉等低落表情
+   - 人脸基本可见、但没有明显笑/哭/皱眉/惊讶时，给 neutral（平静/无明显表情），不要因为侧脸一点角度或表情平淡就返回 unclear。
+   - 只有五官被手/头发/物体明显遮挡、完全背对镜头或极度模糊根本看不清脸时，才返回 unclear，不要凭空编造。
+5. confidence：0 到 1 之间的小数，反映你对本次整体判断的把握（判断清楚时通常给 0.75~0.95，不要习惯性一律写 0.5）。
+
+严格只输出一个 JSON 对象，不要 Markdown 代码围栏，不要任何解释文字。
+viewers 数组必须只包含给定的编号，不能编造其他编号，格式如下：
+{"viewers":[{"id":"V1","gaze_target":"tv","posture":"sitting","activity":"watching_tv","expression":"neutral","confidence":0.85}]}

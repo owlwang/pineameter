@@ -1,0 +1,51 @@
+# Python & test caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+build/
+*.egg-info/
+
+# Build outputs, logs & local state
+dist/
+build/
+*.log
+*.pid
+data/
+exports/
+*.sqlite
+*.sqlite3
+*.db
+*.wav
+*.pcm
+*.mp4
+*.mov
+
+# Secrets & local credentials (never commit)
+.env
+.env.*
+!.env.example
+secrets.json
+*secrets*.local.json
+*.pem
+*.key
+*.p12
+config.local.json
+settings.local.json
+.maixpy/
+private-notes/
+configs/settings.local.json
+
+server/data/
+server/*.db
+
+# Third-party official devkit & local reference caches (obtain from official sources)
+vendor/
+reference/
+
+# IDE / OS
+.DS_Store
+.idea/
+.vscode/

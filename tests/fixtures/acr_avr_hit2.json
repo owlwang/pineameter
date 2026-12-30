@@ -1,0 +1,19 @@
+{
+  "status": {"code": 0, "msg": "Success", "version": "1.0"},
+  "metadata": {
+    "timestamp_utc": "2026-12-24 12:00:20",
+    "custom_files": [
+      {
+        "bucket_id": "8891",
+        "title": "品牌B 30s 测试广告 v1",
+        "acrid": "ad_acrid_002",
+        "audio_id": "102",
+        "score": 88,
+        "sample_begin_time_offset_ms": 1000,
+        "sample_end_time_offset_ms": 8500,
+        "db_begin_time_offset_ms": 1500,
+        "db_end_time_offset_ms": 9000
+      }
+    ]
+  }
+}
