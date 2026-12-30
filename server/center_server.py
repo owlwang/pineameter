@@ -54,6 +54,13 @@ DEFAULT_MAX_ROWS_PER_TABLE = 5000
 DEFAULT_MAX_TOTAL_ROWS = 10000
 DEFAULT_ONLINE_WINDOW_MS = 180_000
 
+try:
+    from .analytics import ANALYTICS_INDEXES_SQL, ANALYTICS_TABLES_SQL, AnalyticsManager, fact_row_tuple
+    from .analytics_pages import ANALYTICS_HTML, REPORT_HTML
+except ImportError:
+    from analytics import ANALYTICS_INDEXES_SQL, ANALYTICS_TABLES_SQL, AnalyticsManager, fact_row_tuple
+    from analytics_pages import ANALYTICS_HTML, REPORT_HTML
+
 ALLOWED_TABLES = {
     "viewer_seconds",
     "sessions",
@@ -160,6 +167,7 @@ CREATE TABLE IF NOT EXISTS server_config (
     version INTEGER NOT NULL DEFAULT 1
 );
 """
+TABLES_SQL += ANALYTICS_TABLES_SQL
 
 INDEXES_SQL = """
 CREATE INDEX IF NOT EXISTS idx_records_household_table ON records(household_id, table_name);
@@ -171,6 +179,7 @@ CREATE INDEX IF NOT EXISTS idx_batches_household ON batches(household_id, receiv
 CREATE INDEX IF NOT EXISTS idx_commands_device_status ON commands(device_id, status, lease_until_ms);
 CREATE INDEX IF NOT EXISTS idx_commands_created ON commands(created_at_ms);
 """
+INDEXES_SQL += ANALYTICS_INDEXES_SQL
 
 
 def now_ms() -> int:
@@ -334,7 +343,10 @@ class CenterApp:
         group_commit_size: int = 32,
         group_commit_window_ms: float = 4.0,
         write_queue_size: int | None = None,
+        mock_mode: bool = False,
     ) -> None:
+        self.mock_mode = bool(mock_mode)
+        self._mock_sim: Any = None
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.batches_dir = self.data_dir / "batches"
@@ -388,6 +400,7 @@ class CenterApp:
         # Start single-writer group-commit thread after schema & counter migration completes.
         self._writer_thread = threading.Thread(target=self._writer_loop, name="center-db-writer", daemon=True)
         self._writer_thread.start()
+        self.analytics = AnalyticsManager(self)
 
     # ---------------- Connection pool & transactions ----------------
 
@@ -418,6 +431,15 @@ class CenterApp:
         return conn
 
     def close(self) -> None:
+        if self._closed:
+            return
+        sim = getattr(self, "_mock_sim", None)
+        if sim is not None:
+            try:
+                sim.stop()
+            except Exception:
+                pass
+            self._mock_sim = None
         self._closed = True
         self._stop_writer.set()
         wt = self._writer_thread
@@ -1261,6 +1283,17 @@ class CenterApp:
                 by_table[table_name] = items
             counts[table_name] = len(items)
 
+        fact_rows: list[tuple[Any, ...]] = []
+        cat_rows: list[tuple[str, str, int]] = []
+        for r in (tables.get("viewer_seconds") or []):
+            ft = fact_row_tuple(device_id, household_id, r)
+            if ft is not None:
+                fact_rows.append(ft)
+        for r in (tables.get("playback_segments") or []):
+            cid_v, cn_v = r.get("channel_id"), r.get("channel_name")
+            if cid_v is not None and cn_v is not None and str(cid_v).strip() and str(cn_v).strip():
+                cat_rows.append((str(cid_v).strip()[:80], str(cn_v).strip()[:80], ts))
+
         # Atomic file archival with unique temp names (audit copy; canonical data is in SQLite).
         if self.archive_batches:
             batch_dir = self.batches_dir / device_id
@@ -1308,6 +1341,22 @@ class CenterApp:
                     "INSERT INTO table_counters(table_name,row_count) VALUES (?,?) "
                     "ON CONFLICT(table_name) DO UPDATE SET row_count=row_count+excluded.row_count",
                     (table_name, n_new),
+                )
+            if fact_rows:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO fact_viewer_second(device_id,session_id,ts_sec,viewer_key,household_id,channel_key,content_type,present,facing_tv,posture,gaze_target,expression,member_label,distance_m) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    fact_rows,
+                )
+                conn.execute(
+                    "INSERT INTO server_counters(k,v) VALUES ('analytics_fact_rev',1) "
+                    "ON CONFLICT(k) DO UPDATE SET v=v+1"
+                )
+            for ck, cn, cts in cat_rows:
+                conn.execute(
+                    "INSERT INTO channel_catalog(channel_key,channel_name,updated_at_ms) VALUES (?,?,?) "
+                    "ON CONFLICT(channel_key) DO UPDATE SET channel_name=excluded.channel_name, updated_at_ms=excluded.updated_at_ms",
+                    (ck, cn, cts),
                 )
             conn.execute(
                 "INSERT INTO device_counters(device_id,batch_count,row_count,last_batch_at_ms) VALUES (?,1,?,?) "
@@ -1620,6 +1669,7 @@ th{background:#1b242e;color:#94a3b2;font-weight:600}
   <button onclick="saveTok();reloadAll()">连接 / 刷新</button>
   <label class="muted"><input type="checkbox" id="auto" checked style="width:auto"> 5 秒自动刷新</label>
   <span id="msg" class="muted"></span>
+  <a href="/analytics" style="margin-left:auto;color:#93c5fd;font-size:13px">前往收视洞察大屏 →</a>
 </div>
 <div class="cards" id="cards"></div>
 <h2>设备列表（支持搜索、状态筛选与分页）</h2>
@@ -1813,6 +1863,10 @@ class CenterHandler(BaseHTTPRequestHandler):
             if method == "GET":
                 if path == "/":
                     return self._send(200, DASHBOARD_HTML.encode("utf-8"), "text/html; charset=utf-8")
+                if path == "/analytics":
+                    return self._send(200, ANALYTICS_HTML.encode("utf-8"), "text/html; charset=utf-8")
+                if path == "/report":
+                    return self._send(200, REPORT_HTML.encode("utf-8"), "text/html; charset=utf-8")
                 if path == "/api/health":
                     return self._json({"ok": True, "service": "pineameter-center", "server_time_ms": now_ms()})
                 if path == "/api/admin/overview":
@@ -1858,6 +1912,30 @@ class CenterHandler(BaseHTTPRequestHandler):
                 if path == "/api/admin/households":
                     self._require_admin()
                     return self._json({"ok": True, "households": self.app.list_households()})
+                if path.startswith("/api/admin/analytics/"):
+                    self._require_admin()
+                    an = self.app.analytics
+                    try:
+                        if path == "/api/admin/analytics/overview":
+                            return self._json(an.overview(window_s=self._qs_int(qs, "window_s", 60, 5, 3600)))
+                        if path == "/api/admin/analytics/channels/now":
+                            return self._json(an.channels_now(window_s=self._qs_int(qs, "window_s", 60, 5, 3600)))
+                        if path == "/api/admin/analytics/channels/share":
+                            f_raw = self._qs_int(qs, "from_ts", 0, 0, 4_000_000_000) if (qs.get("from_ts") or [None])[0] is not None else None
+                            t_raw = self._qs_int(qs, "to_ts", 0, 0, 4_000_000_000) if (qs.get("to_ts") or [None])[0] is not None else None
+                            return self._json(an.channels_share(from_ts=f_raw, to_ts=t_raw, hours=self._qs_int(qs, "hours", 24, 1, 336)))
+                        if path == "/api/admin/analytics/time-heatmap":
+                            return self._json(an.time_heatmap(hours=self._qs_int(qs, "hours", 24, 1, 168), top_channels=self._qs_int(qs, "top_channels", 8, 1, 16)))
+                        if path == "/api/admin/analytics/audience-profile":
+                            return self._json(an.audience_profile(hours=self._qs_int(qs, "hours", 24, 1, 336)))
+                        if path == "/api/admin/analytics/report":
+                            return self._json(an.report_payload(hours=self._qs_int(qs, "hours", 24, 1, 336)))
+                        if path == "/api/admin/analytics/export.csv":
+                            raw = an.export_csv((qs.get("kind") or ["channel_share"])[0], hours=self._qs_int(qs, "hours", 24, 1, 336))
+                            return self._send(200, raw, "text/csv; charset=utf-8")
+                    except ValueError as ve:
+                        raise ApiError(400, str(ve)) from None
+                    return self._json({"ok": False, "error": "not found"}, 404)
                 if path == "/metrics":
                     self._require_admin()
                     return self._send(200, self.app.prometheus_metrics().encode("utf-8"), "text/plain; version=0.0.4; charset=utf-8")
@@ -1884,6 +1962,9 @@ class CenterHandler(BaseHTTPRequestHandler):
                     if body.get("household_id") and not body.get("device_id"):
                         return self._json({"ok": True, **cmd}, 201)
                     return self._json({"ok": True, "command": cmd}, 201)
+                if path == "/api/admin/analytics/rebuild-rollups":
+                    self._require_admin()
+                    return self._json(self.app.analytics.rebuild_all_rollups())
                 if path == "/api/admin/config":
                     self._require_admin()
                     return self._json(self.app.update_config(self._read_json()))
@@ -2034,17 +2115,46 @@ def serve(
     port: int = 8787,
     data_dir: str = "server/data",
     admin_token: str | None = None,
+    mock_cfg: dict[str, Any] | None = None,
     **app_kwargs: Any,
 ) -> int:
+    if mock_cfg is not None:
+        app_kwargs["mock_mode"] = True
     try:
         httpd = create_server(host, port, data_dir, admin_token, **app_kwargs)
     except Exception as exc:
         print(f"启动失败: {exc}", file=sys.stderr)
         return 2
+    sim = None
+    if mock_cfg is not None:
+        try:
+            from .mock_mode import MockFleetSimulator
+        except ImportError:
+            from mock_mode import MockFleetSimulator
+        sim = MockFleetSimulator(
+            httpd.app,
+            households=int(mock_cfg.get("households", 50)),
+            devices=int(mock_cfg.get("devices", 60)),
+            hours=int(mock_cfg.get("hours", 24)),
+            seed=int(mock_cfg.get("seed", 42)),
+            live=bool(mock_cfg.get("live", True)),
+            interval_s=float(mock_cfg.get("interval_s", 2.0)),
+        )
+        httpd.app._mock_sim = sim
+        print("正在生成 mock 多家庭模拟数据…", flush=True)
+        t0 = time.time()
+        sim.start()
+        print(f"mock 数据生成完成（耗时 {time.time() - t0:.1f}s），后台实时模拟 {'开启' if sim.live else '关闭'}", flush=True)
     actual_port = httpd.server_address[1]
-    print(f"PineaMeter Center listening: http://{host}:{actual_port}", flush=True)
+    base_url = f"http://{host}:{actual_port}"
+    print(f"PineaMeter Center listening: {base_url}", flush=True)
+    print(f"数据大屏: {base_url}/analytics  |  汇报页: {base_url}/report  |  设备管理台: {base_url}/", flush=True)
     print(f"data_dir: {Path(data_dir).resolve()}", flush=True)
     print(f"admin_token file: {Path(data_dir).resolve() / 'admin_token'}", flush=True)
+    if mock_cfg is not None and is_loopback_host(host):
+        tok_val = httpd.app.admin_token
+        print(f"[MOCK 本机预览] 大屏直达链接: {base_url}/analytics?token={tok_val}", flush=True)
+        print(f"[MOCK] admin_token: {tok_val}", flush=True)
     print(f"workers: {httpd.app.max_workers}, queue: {httpd.app.max_queue}", flush=True)
     try:
         httpd.serve_forever(poll_interval=0.25)
@@ -2057,10 +2167,16 @@ def serve(
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="PineaMeter Center Server (fleet scale)")
-    p.add_argument("action", choices=["serve"], nargs="?", default="serve")
+    p.add_argument("action", choices=["serve", "mock"], nargs="?", default="serve")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8787)
-    p.add_argument("--data-dir", default="server/data")
+    p.add_argument("--data-dir", default=None, help="serve 默认 server/data；mock 默认独立目录 server/mock_data（不污染真实数据）")
+    p.add_argument("--mock-households", type=int, default=50)
+    p.add_argument("--mock-devices", type=int, default=60)
+    p.add_argument("--mock-hours", type=int, default=24)
+    p.add_argument("--mock-seed", type=int, default=42)
+    p.add_argument("--no-mock-live", action="store_true", help="mock 模式只生成静态历史，不启动实时模拟线程")
+    p.add_argument("--archive-batches", action="store_true", help="mock 模式下也保存原始批次 .gz 文件（默认不保存以免刷盘）")
     p.add_argument("--admin-token", default=None)
     p.add_argument("--max-workers", type=int, default=int(os.environ.get("PINEAMETER_CENTER_WORKERS", "64")))
     p.add_argument("--max-queue", type=int, default=int(os.environ.get("PINEAMETER_CENTER_QUEUE", "256")))
@@ -2070,16 +2186,29 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--group-commit-size", type=int, default=32)
     p.add_argument("--group-commit-window-ms", type=float, default=4.0)
     args = p.parse_args(argv)
+    is_mock = args.action == "mock"
+    data_dir = args.data_dir or ("server/mock_data" if is_mock else "server/data")
+    archive = (not args.no_batch_archive) if not is_mock else bool(args.archive_batches)
+    mock_cfg = None
+    if is_mock:
+        mock_cfg = {
+            "households": max(1, args.mock_households),
+            "devices": max(1, args.mock_devices),
+            "hours": max(1, args.mock_hours),
+            "seed": args.mock_seed,
+            "live": not args.no_mock_live,
+        }
     return serve(
         args.host,
         args.port,
-        args.data_dir,
+        data_dir,
         args.admin_token,
+        mock_cfg=mock_cfg,
         max_workers=max(1, args.max_workers),
         max_queue=max(0, args.max_queue),
         max_uncompressed_bytes=max(1024, args.max_uncompressed_mb * 1024 * 1024),
         command_lease_s=max(5.0, args.command_lease_s),
-        archive_batches=not args.no_batch_archive,
+        archive_batches=archive,
         group_commit_size=max(1, args.group_commit_size),
         group_commit_window_ms=max(0.0, args.group_commit_window_ms),
     )

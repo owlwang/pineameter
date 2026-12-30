@@ -49,3 +49,6 @@ reference/
 .DS_Store
 .idea/
 .vscode/
+
+# Center local data and mock preview directories
+server/mock_data/
