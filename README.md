@@ -1,0 +1,309 @@
+# PineaMeter（收视洞察）— MiniCPM 火种计划 S2 智能硬件赛道参赛作品
+
+> **参赛赛事**：MiniCPM 火种计划 · S2 智能硬件赛道（使用松果 CAM AI 开发板）  
+> **作品名称**：PineaMeter（收视洞察）｜本仓库为参赛项目完整开源代码与复现说明。
+> **官方赛事说明**：<https://openbmb.cn/docs/community/minicpm-spark-program-hardware>
+
+松果 CAM（内置 NPU）＋ MiniCPM 多模态模型的电视收视与注意力测量系统。一台放在电视机旁的小盒子，自动记录**正在播哪个台、谁在看、有没有面向屏幕、坐姿还是躺着、什么表情、离电视多远**，无需观众按按钮配合；板载触控屏、局域网网页和上位机 Web 后台三种方式查看与操作，支持多设备数据同步到中心服务。
+
+`PineaMeter` = Pinea（松果 PineaCAM）＋ meter（测量仪），取自收视测量行业的 PeopleMeter；中文名「收视洞察」。
+
+## 参赛信息、评审维度与本项目实现
+
+规则来源：官方赛道说明 [MiniCPM 火种计划 S2 · 智能硬件赛道项目招募](https://openbmb.cn/docs/community/minicpm-spark-program-hardware)。整体流程可概括为：**申请硬件 / 用自有硬件 → 开发真实作品 → 提交问卷 → 初审与留板 → 周榜曝光 → 截止后统一终评**。
+
+### 赛制流程与关键规则
+
+| 环节 | 官方规则要点 |
+|---|---|
+| **报名** | 不需要前置报名，提交作品即参赛；自有硬件与官方松果 CAM 统一评审、统一入口。 |
+| **硬件获取与留板** | • 已有硬件：直接开发并投稿。<br>• 需要松果 CAM：先填[松果 CAM AI 开发板申请表](https://modelbest.feishu.cn/share/base/form/shrcnw07yUjvfUCvsuzH9ElYJxe)，官方滚动审核、免费寄出、标准往返运费由官方承担；最后寄出日为 **2027.1.8**。<br>• 借用期自签收次日起 **14 个自然日**；作品通过初审后可免费留板，到期未提交作品需按[借用说明](https://modelbest.feishu.cn/docx/CoF1dGGWPo1WU8xhlA9ctUPynMe)寄回。 |
+| **开发与作品要求** | 核心是做出解决具体问题的硬件作品。初审三条基础线：① 硬件参与，模型贡献明确（MiniCPM 真正参与理解、决策、生成或执行）；② 场景具体，结果可验证（讲清楚谁在什么场景遇到什么问题、作品如何解决）；③ 过程可查，材料可复现（演示视频、项目说明、代码仓库和运行说明）。仅展示预装应用或只做 API 连通测试不满足初审。 |
+| **提交作品** | 所有开发者统一通过官方问卷提交：[MiniCPM 火种计划 · 投稿](https://modelbest.feishu.cn/share/base/form/shrcnmHMTNWMrPKwNVX6mgv4F2b)，投稿后 **2 个工作日内**反馈初审结果。建议一次备齐：真机演示视频或真机/投屏实时录屏；项目背景、目标用户与使用流程；模型如何参与决策或执行；代码仓库、硬件清单与运行说明；可验证的效果数据或测试案例。 |
+| **周奖励与终评的关系** | 两条并行路径：<br>• **群内周奖励 / 周榜**：在群里以「Demo 视频 + 简单介绍」跟帖即可参评，偏短期展示与社区激励；当前征集周期为 **2026.12.28–2027.1.3**。<br>• **火种计划正式奖项**：必须提交官方问卷，进入完整作品评审。<br>建议两边都发：群内发帖拿周曝光与周奖励机会，问卷进入正式案例库与终评。 |
+| **关键时间点** | • 活动周期：**2026.12.11 – 2027.1.15**，期间随时可开发与投稿。<br>• 松果 CAM 最后寄出：**2027.1.8**。<br>• 奖项投稿截止：**2027.1.15**。截稿后仍可提交、参与初审并按规则留板，但不再参与本轮奖项评选。 |
+| **最终评审与奖项** | 正式评审看四个维度：模型相关性、案例成熟度与质量、传播价值、案例创新性。<br>奖项：特别大奖 Mac mini M6 × 1；二等奖 雷鸟 iO AI 智能眼镜 × 3；三等奖 Looki L1 AI 穿戴相机 × 5；特别赞助奖 CamThink NE302 × 8。另设燎原（×5）、星火（×10）、火种（×15）案例奖共 30 份，以及官方礼盒、周边、案例库收录、社群推荐、新能力优先体验等权益。<br>注：官网目前仅明确投稿截止日与评审维度，尚未公布最终评审/发奖具体日期，以官方后续公告为准。 |
+| **本项目的参赛动作** | 本项目已提交官方投稿问卷参评火种终评，并已同步在开发者社群发送「Demo 视频 + 介绍 + 开源仓库」参与周榜展示。 |
+
+### 初审基础验收与本项目实现对应
+
+赛道共同要求：「模型的输出须参与后续行动或结果判断」。
+
+| 官方验收要求 | 本项目的对应实现 |
+|---|---|
+| **硬件参与，模型贡献明确** | • 硬件：松果 CAM（内置 NPU）常驻运行姿态、人脸、表情、单目深度与本地成员特征比对模型，脱离电脑也能独立采集。<br>• 模型贡献可量化：`MiniCPM-V` 复核标签直接参与融合判定；离线同输入回放示例窗口中，姿势明确占比从 `0%` 提升到 `63.37%`，表情明确占比从 `27.23%` 提升到 `71.78%`（回放对比口径，非全环境固定准确率）；另做过 10 对真机拼图 `1B` 与 `35B-A3B` 的小样本延迟/明确率对比。 |
+| **场景具体，结果可验证** | • 场景：家庭客厅看电视——传统调研靠人按键容易漏记，Kinect＋电脑方案贵且重，普通观众只想知道「家里人在看哪个台、有没有认真看」。<br>• 结果可核对：正在收看频道、在场人数、面向屏幕（严格 `tv` 口径，区分 `tv_estimated`）、姿势、表情、观看距离六类数据按秒写入 SQLite（`viewer_seconds` 等表），支持导出 CSV / JSON；频道切换需连续 2 次命中确认，防止瞬时误切。 |
+| **过程可查，材料可复现** | • 仓库内含板端源码、上位机、中心服务、测试、提示词模板、示例配置、实拍截图与架构流程图；`python3 -m pytest -q` 可离线跑通 **148 项测试**（不需要板子与外网）。<br>• 打包（`scripts/build_bundle.py`）、云同步模拟（`scripts/simulate_sync.py`）、真机注册与验证脚本（`cloud_onboard.py` / `verify_cloud_sync.py`）和运行文档齐全；模型调用写入审计表 `model_calls_audit`，调参动作带中文理由与日志。 |
+| **共同要求：模型输出参与后续行动或结果判断** | • 结果判断：`MiniCPM-V-4.7-1B`（及可选 `35B-A3B`）输出的姿势/视线/表情标签直接进入 `fusion.py` 融合与最终秒级指标。<br>• 后续行动：`MiniCPM5-2B` 的调频决策在安全护栏内实际改写本地几何采样间隔（2~15s）、VLM 复核间隔（3~30s）与首次驻留门槛；工具问答通过 `agent_tools.py` 实际执行查询指标、切档位、导出报告等操作，决策直接落到执行动作上。 |
+
+### 正式评审四个维度与本项目实现对应
+
+| 官方评审维度 | 本项目对应的实现与证据 |
+|---|---|
+| **模型相关性** | • 视觉语义理解交给 `MiniCPM-V-4.7-1B`（日常主力，`model_fast`）与 `MiniCPM-V-4.7-35B-A3B`（精细复核/难例兜底，`model_quality`），补足本地 NPU 小模型对侧脸、复杂表情与视线朝向判断不准的问题。<br>• 决策与执行交给 `MiniCPM5-2B`（`agent.model_fast`）：承担主动测量大脑（动态调频）与工具调用问答/报告生成，模型输出直接决定采集节奏或触发工具执行。<br>• 端侧 NPU 小模型负责低延迟骨架/人脸/深度几何打底，与 MiniCPM 语义理解和大脑决策分层配合。 |
+| **案例成熟度与质量** | • 已上松果真板连续运行：板载 2.4 寸触控客户端、局域网 Web 与上位机 Web 后台三端可用，包含成员录入（特征只存本地 0600）、卷尺距离标定、CSV/JSON 导出与贡献度回放。<br>• 工程细节完整：声场判活静音门控（盒子不发声，静音时暂停识台）、频道切换防抖、VLM 驻留门控、失败熔断降级回本地规则、断网本地续采。<br>• 多设备云同步 MVP 已完成真机联调：配对注册、心跳、gzip 批量上传，断网 22 秒恢复后用同一 `batch_id` 补传且服务端无重复批次（64 批 / 23,300 条记录对齐，`verify_cloud_sync.py` 校验 PASS）。<br>• 默认安全策略：Web 默认仅绑 `127.0.0.1`，非回环绑定强制 ≥16 字符访问令牌；148 项离线测试通过。 |
+| **传播价值** | • 选题贴近家庭日常：一句话能讲清「把每户好几千的 Kinect＋电脑方案压成约 ¥500 级松果盒子，还能自动听出电视在播哪个台、看有没有人在看」。<br>• 投递材料齐全：配套制作了带配音与片尾实机联调段的演示视频、产品汇报 PPT/PDF 与独立图文《用户手册》（作为投稿/群投稿附件提交），仓库内提供实拍截图与数据流图。<br>• 复现与素材干净：离线测试无需硬件即可运行；仓库内不存放真实密钥，演示图片中的人脸已做像素马赛克脱敏。 |
+| **案例创新性** | • 主动测量大脑：让 `MiniCPM5` 根据近期观众与现场统计动态调整采集频率，把「固定节拍采样」升级为「模型按现场变化主动决定采样节奏」，并用 Python 护栏限定边界。<br>• 视听与语义按秒融合：本地骨架/深度/身份比对、MiniCPM 视觉语义、第三方音频指纹频道与声场判活在同一秒桶融合，严格区分「在场」与「面向屏幕看」（`tv` 与 `tv_estimated` 分开统计）。<br>• 隐私优先的多户入户架构：端侧本地自治、断网可测；成员人脸特征与人脸库不出板，云同步只上传结构化秒级指标，支持断网本地持久化批次重试。 |
+
+## 界面实拍
+
+### 上位机 Web 后台 · 实时监控工作台
+
+![PineaMeter 上位机 Web 后台实时监控](docs/assets/dashboard_overview.jpg)
+
+五张 KPI 卡依次显示正在收看频道（`CCTV1`）、在场人数、面向屏幕严格口径人数、观看距离与声音判活；下方为三栏实时画面（摄像头实拍、坐姿画布、表情画布，人脸已做像素马赛克）、MiniCPM 智能问答和模型运行指标（VLM 驻留门控、声场电平、内存、成功率与延迟）。
+
+### MiniCPM5 主动调参 与 贡献度对比回放
+
+![MiniCPM5 主动调参与贡献度回放](docs/assets/minicpm_supervisor_ablation.jpg)
+
+左栏是 MiniCPM5 的调参记录（实际生效参数、决策耗时、中文理由、冷却与门控拦截说明）；右栏把同一批记录离线重放，对比「纯本地规则」与「MiniCPM 融合」的标签差异（示例窗口内姿势明确占比 0% → 63.37%，表情明确占比 27.23% → 71.78%）。
+
+### 中心服务管理页（多设备云同步）
+
+<img src="docs/assets/center_sync_admin.jpg" alt="中心服务管理页" width="820">
+
+展示家庭与设备台账、最后心跳、批次与累计记录数、最近批次明细和分表行统计。图中设备刚完成断网恢复补传（64 批、23,300 条记录全部到齐；截图时已主动停止板端 App，故状态显示离线）。
+
+### 板载触控客户端
+
+<img src="docs/assets/board_client_ui.png" alt="板载触控客户端界面" width="600">
+
+松果 2.4 寸屏直接运行（上图由板端生产绘制代码 `MaixScreen` 渲染）。顶部显示测量状态、声音判活、当前档位与正在收看频道；中部显示在场人数、面向电视人数、个人姿态与表情、MiniCPM 最近一次复核结果与耗时；底部四个触控大按钮（暂停/继续、问报告、导出 CSV、保存退出），全程测量不发声。
+
+## 解决什么问题
+
+传统电视收视调研常见三条路线，各有硬伤：
+
+| 路线 | 主要问题 | 本项目的做法 |
+|---|---|---|
+| 受访者按键器 / 日记卡 | 漏按、忘按造成时间断档；只记「开着电视」，不知道人有没有看 | 被动连续感知，按秒落库，不依赖观众配合 |
+| Kinect ＋ x86 主机 | 每户要配深度摄像头、适配器和一台电脑主机，整套成本好几千，入户部署重 | 一台内置 NPU 的松果 CAM（整机约 ¥500 级）独立运行，脱离电脑也能测 |
+| 纯端侧小模型规则 | 小模型对遮挡、侧脸、复杂表情容易给出模糊标签（`unclear`），精度有天花板 | 端侧 NPU 打底保实时，MiniCPM-V 复核拿不准的标签，MiniCPM5 按现场情况主动调频率 |
+
+## 系统架构与数据流
+
+![PineaMeter 系统架构与数据流](docs/assets/architecture_flowchart.png)
+
+图例与读法：
+
+- **蓝框为 MiniCPM 模型模块**：`MiniCPM-V-4.7-1B`（日常复核）、`MiniCPM-V-4.7-35B-A3B`（精细复核与难例兜底）和 `MiniCPM5-2B` 智能大脑（主动调频与工具问答）；白框为板端本地模块、第三方识台或交互端/中心服务。
+- **本地标签直达融合**：松果 NPU 几何标签不依赖视觉复核也会直接送入 `fusion.py` 落库（相邻观测间按 ZOH 保持），声场判活状态同样参与融合；`MiniCPM-V` 只在驻留门控满足时复核「姿势 / 视线朝向 / 表情」，拿不准的再交 `35B-A3B` 精细复核。
+- **蓝色虚线为大脑调频回路**：MiniCPM5 定期读取 SQLite 近期统计窗口，在 Python 安全护栏内回控采样与复核间隔——本地几何采样 **2~15s**、VLM 复核 **3~30s**、首次驻留门槛 **0~30s**（另含冷却期与人工优先约束）。
+- **声道识台有静音约束**：只有声场判活检测到有声片段时才调用第三方音频指纹识台；未配置凭据时整条识台分支自动关闭。
+- **端侧自治 + 上行同步**：板载触控屏、局域网 Web 和上位机 Web 后台都直接读写板端本地 SQLite；启用云同步后由 `cloud_sync.py` 批量 gzip 上传并带断网重试。
+
+关键设计：
+
+- **端侧自治，断网不断测**：所有采集、融合、落库都在板子本地完成。拔掉 Mac、断开外网，本地测量和板载屏幕照常工作；MiniCPM 复核超时或失败会自动熔断降级回本地规则。
+- **MiniCPM 出「大脑」，不只当「眼睛」**：MiniCPM5 不是写死阈值的定时器，它读取近期在场人数、注意力变化、门控状态和 token 预算，输出调参动作与中文理由；`agent_supervisor.py` 用 Python 代码硬性约束参数上下限、冷却时间、单会话次数预算与人工接管优先级，模型不能直接越权改参数。
+- **静默契约**：麦克风只被动收音做判活和音频指纹比对，盒子不播放任何提示音或测试音；静音持续 4.5 秒（可配）后暂停识台查询。
+
+## 模型分工
+
+| 模型 / 服务 | 运行位置 | 负责什么 | 调用与配置 |
+|---|---|---|---|
+| `YOLO11n-pose` | 松果 NPU（`.mud`） | 人体检测与骨架关键点，判定坐 / 站 / 躺与在场人数 | 常驻板端，按本地几何采样间隔执行 |
+| `YOLOv8n-face` + 人脸关键点/表情分类 | 松果 NPU | 人脸位置、关键点与本地表情初判 | 常驻板端 |
+| `YOLO26n-depth` | 松果 NPU | 单目深度估计观看距离 | 常驻板端，卷尺标定后更准 |
+| `InsightFace WebFace-R50` | 松果 NPU | 已录入成员的身份比对 | 特征只写板端本地 `0600` 文件，不上传 |
+| `MiniCPM-V-4.7-1B` | 模型 API（`vlm.model_fast`） | 日常视觉理解主力：复核姿势、严格视线朝向（是否看向电视）、表情细节 | 受驻留门控、间隔与 RPM/熔断限制 |
+| `MiniCPM-V-4.7-35B-A3B` | 模型 API（`vlm.model_quality`） | 高质量精细复核、难例兜底（`active_model` 可切到 `quality`） | 小样本对比见下方说明 |
+| `MiniCPM5-2B` | 模型 API（`agent.model_fast`） | 主动测量大脑（调频决策）＋ 工具调用问答（`agent_tools.py`）与报告小结 | `supervisor.enabled` 控制主动调频 |
+| 第三方音频指纹服务 | 第三方云服务 | 听电视伴音识别频道 | 可选；未配 `acr_lcd` 凭据不启用，界面只显示频道名 |
+
+**1B 与 35B 小样本对比（10 对真机现场拼图，仅供分级选型参考）**：
+
+- `MiniCPM-V-4.7-1B`：平均耗时约 **578ms**，表情给出非 `unclear` 明确标签 **7/10**；
+- `MiniCPM-V-4.7-35B-A3B`：平均耗时约 **818ms**，表情非 `unclear` **10/10**。
+
+因此默认策略是 `1B` 高频跑日常复核，需要更高质量标签时切 `model_quality`（35B），而不是让大模型常驻每条路径。模型权重与接口许可以面壁智能官方说明为准。
+
+## 六类数据与指标口径
+
+所有秒级记录写入 `viewer_seconds` 等 SQLite 表，并同步合并 `viewer_second_extra` 中的距离与成员标签：
+
+| 数据维度 | 口径说明 |
+|---|---|
+| 正在收看频道 | 第三方音频指纹匹配；换台需连续命中（默认 2 次，`fingerprint.channel_switch_hits`）才确认切台，短时未命中保持原频道不闪跳；静音或未配置凭据时不查询 |
+| 在场人数 | 当前镜头内可见人数（本地 NPU 检测与跟踪） |
+| 面向屏幕 | **严格 KPI 口径**：仅当视觉复核明确判定 `gaze_target == "tv"` 才计入「面向屏幕」；本地头朝向估算的 `tv_estimated` 在界面显示为「估计看屏」，不混进严格 KPI |
+| 观看距离 | 单目深度估算值（非激光测距），建议首次使用用卷尺在后台「标定中心距离」 |
+| 姿势 / 坐姿 | 坐 / 站 / 躺等姿态类别，本地骨架与 MiniCPM 复核融合 |
+| 表情 | 常见表情分类与明确度，MiniCPM 复核纠正本地模糊判断 |
+
+另外：
+
+- **声音判活**：电平与声音活动状态（如「人声活动 / 静音」），默认静音线 `audio.silence_rms_threshold = 185`（约 7.5 秒平滑窗口），入户时建议按房间底噪微调。
+- **MiniCPM 贡献度对比**：`scripts/ablation_replay.py` 用**同一批**记录离线重放纯本地规则与融合结果，衡量模型复核带来的标签明确率变化，**不外推为所有家庭环境下的固定准确率**。
+
+## 快速开始（桌面无需板子）
+
+环境要求：Python 3.11+（开发与测试在 macOS / Linux 桌面进行；上板运行使用 MaixPy 自带运行时）。核心板端逻辑只依赖标准库与 MaixPy 惰性导入，`numpy` / `scipy` 为桌面音频重采样可选加速。
+
+```bash
+# 1. 创建虚拟环境并安装开发依赖
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+
+# 2. 运行离线测试（不需要硬件、不访问外网；当前 148 项）
+python3 -m pytest -q
+
+# 3. 构建板端三文件安装包（main.py + app.yaml + icon.png -> dist/board_app）
+python3 scripts/build_bundle.py --out dist/board_app
+
+# 4. 本地一键跑通云同步模拟（自动起临时中心服务 + 模拟设备注册/心跳/批量上传/增量同步）
+python3 scripts/simulate_sync.py
+```
+
+## 上真板子运行
+
+### 1. 准备官方开发包与设备连接
+
+远程 SSH 控制、`host_control.py` 和 `board_tool.py` 依赖松果官方开发包中的 `maixpy_skill`（负责 SSH 连接、开发模式与运行器）：
+
+- 将官方 PineaCAM / MaixPy 开发包放到 `vendor/pineacam-devkit/`（已 gitignore，本仓库不分发第三方开发包），或设置环境变量 `PINEACAM_DEVKIT_ROOT` 指向已有目录；
+- 在开发包 `.maixpy/config.json` 中配好板子 IP 和 `root` 用户，确保本机可 SSH 免密或按开发包方式登录板子；
+- 板端安装应用后应用 ID 默认为 `tv_ratings`。
+
+### 2. 配置密钥（0600，绝不入库）
+
+板端从两个位置读取 MAP Key（优先级从高到低）：
+
+- `/run/tv_ratings/key`（tmpfs 临时文件，`0600`，**重启后失效**）：可在开发机交互终端执行 `python3 scripts/board_tool.py set-key` 写入；
+- `/root/tv_ratings/secrets.json`（持久文件，必须是**权限 `0600` 的非符号链接普通文件**，否则拒绝读取）：
+    - `map_api_key`（必填）：用于调用 MiniCPM-V / MiniCPM5；
+    - `acr_lcd`（可选）：`{"host": "...", "access_key": "...", "access_secret": "..."}`（填你的识台项目 API 域名，仅域名本身，不带 `https://` 或路径）。不配这一项只是关闭识台，其它测量全部正常。
+
+也可以用交互式脚本生成完整结构：在本机本人终端运行 `python3 scripts/setup_secrets.py --out ./secrets.local.json`（该脚本会交互询问模型 Key 与第三方识台 AVR/LCD 三组凭据字段，并自动生成 `local_tool_token`），核对后自行部署到板端 `/root/tv_ratings/secrets.json` 并 `chmod 600`。
+
+切勿把 Key 写进 `configs/settings.example.json` 或任何 `.py` 文件；`build_bundle.py` 打包时会扫描私钥与可疑 `sk-` 字面量并拒绝带密钥打包。
+
+### 3. 构建、安装与启动
+
+#### 方式 A：上位机 Web 后台（推荐联调与日常使用）
+
+```bash
+python3 scripts/build_bundle.py --out dist/board_app
+python3 scripts/host_control.py serve --host 127.0.0.1 --port 8890
+```
+
+浏览器打开 `http://127.0.0.1:8890`，在顶部输入板子 IP 点「连接」（或点「自动搜索」）。点击「开始测量」时，上位机 Web 后台会上传 `dist/board_app/main.py` 临时运行，并自动通过板端 tmpfs override 注入一次性随机 Web 令牌、让板端 Web 绑定 `0.0.0.0`，再由上位机 Web 后台携带令牌代理访问——**不需要手工配板端令牌**。
+
+#### 方式 B：安装为板端首页独立 App（脱离 Mac 运行）
+
+```bash
+python3 scripts/build_bundle.py --out dist/board_app
+python3 scripts/board_tool.py check-package
+python3 scripts/board_tool.py install   # 需在本人交互式终端输入确认；首次安装，同名目录已存在会拒绝覆盖
+```
+
+安装后在板子首页点「收视洞察」图标即可独立运行。设备忙（`busy` 标记存在）时工具会拒绝操作；覆盖升级前请先备份旧目录。
+
+- **本地参数覆盖**：复制或新建 `configs/settings.local.json`（已 gitignore），通过 `board.src.config.load_settings(override_path=...)` 深度合并覆盖默认配置，例如调整 `audio.silence_rms_threshold` 静音线或 `sampling` 间隔。板端持久配置文件路径为 `/root/tv_ratings/settings.json`。
+
+## 多设备云同步（MVP）
+
+板端 `board/src/cloud_sync.py` 在 `cloud.enabled = true` 时启动后台同步线程，向中心服务 `server/center_server.py`（纯标准库 HTTP + SQLite + 批次文件存储）同步数据。中心服务内置简易管理网页（`/`），提供家庭/成员标签/设备台账、一次性配对码注册、心跳、远程配置查询、命令队列与批次幂等入库。
+
+- **批量重试语义**：新批次生成时先落盘到板端 `cloud_sync_pending` 表（含固定 `batch_id`、压缩前 payload 与游标），**只有收到服务端确认后才推进游标并清除 pending**。请求失败、超时或服务端重启时，下一轮用**同一个 `batch_id`** 重发，中心服务按 `batch_id` 幂等去重。
+
+### 真机接入三步
+
+```bash
+# 1. 在中心服务器（或同一局域网的 Mac）启动中心服务
+#    绑非回环地址必须提供 >=16 字符的 admin token
+python3 server/center_server.py serve --host 0.0.0.0 --port 8787 \
+  --data-dir ./center-data --admin-token '请换成强随机管理令牌'
+
+# 2. 一键完成建家庭 / 配对码 / 设备注册，并把 cloud 配置合并写入板端 /root/tv_ratings/settings.json（0600）
+#    管理令牌也可通过环境变量 PINEAMETER_CENTER_ADMIN_TOKEN 提供
+#    注意：--ssh-host 通过系统 ssh -o BatchMode=yes 非交互登录板子，需提前配好 SSH 密钥免密
+python3 scripts/cloud_onboard.py \
+  --base-url http://<中心服务IP>:8787 --admin-token '请换成强随机管理令牌' \
+  --ssh-host root@<板子IP> --device-uid pinea-demo-01 \
+  --household-name '示例家庭' --location '客厅' \
+  --heartbeat-interval-s 10 --sync-interval-s 15 --lag-seconds 3
+
+# 也可只生成配置不写板（加 --out-config ./cloud_cfg.json，拿到后自行部署为 0600）；
+# 不带 --ssh-host 且不带 --out-config 时，脚本直接把云配置打印出来供手动写入。
+
+# 3. 在 Mac 上验证真机心跳、批次和数据是否到达中心服务
+python3 scripts/verify_cloud_sync.py \
+  --base-url http://127.0.0.1:8787 --admin-token '请换成强随机管理令牌' \
+  --device-uid pinea-demo-01 --timeout 90
+```
+
+### 松果真机联调实测记录
+
+- **一次性配对与全量同步**：通过 `cloud_onboard.py` 在真机（MaixCAM2，aarch64）完成注册并写入 `0600` 配置后，板端自动心跳并追平本地约 1.9 万条 `viewer_seconds` 历史数据及模型审计记录。
+- **断网重试**：主动停掉中心服务 22 秒，板子继续本地采集，`cloud_sync_pending` 正常生成待发批次且游标保持不动；重启中心服务后板子自动补传，断网期间生成的 `batch_id` 在服务端数据库中**恰好出现 1 次**，最终追平至 64 批 / 23,300 条记录，`verify_cloud_sync.py` 校验 `PASS`。
+
+完整 API、配置项说明、断网演练步骤与已知边界见 **[docs/CLOUD_SYNC_MVP.md](docs/CLOUD_SYNC_MVP.md)**。板端也可以通过环境变量覆盖云同步配置：`PINEAMETER_CLOUD_BASE_URL`、`PINEAMETER_DEVICE_ID`、`PINEAMETER_DEVICE_SECRET`。
+
+## 安全、绑定与隐私
+
+### 网络绑定与鉴权规则
+
+| 服务 | 默认绑定 | 非回环绑定要求 | 令牌环境变量 / 参数 |
+|---|---|---|---|
+| 板端 Web（`toolsd`，8790） | `127.0.0.1` | 必须配置 ≥16 字符 `toolsd.auth_token`，否则拒绝启动 | `PINEAMETER_WEB_TOKEN` 或 `TV_RATINGS_WEB_TOKEN` |
+| 上位机 Web 后台（`host_control.py`，8890） | `127.0.0.1` | 必须提供 `--auth-token`（≥16 字符），否则拒绝启动 | `PINEAMETER_HOST_TOKEN` 或 `--auth-token` |
+| 中心服务 MVP（`center_server.py`，8787） | `127.0.0.1` | 必须提供 `--admin-token`（≥16 字符） | `PINEAMETER_CENTER_ADMIN_TOKEN` |
+
+- 板端 Web 的 `/api/*` 全部校验 `Authorization: Bearer <token>`，页面 `<img>` 自动使用 `?token=`；仅 `/api/health` 免密供设备发现。开启局域网访问时，浏览器打开页面若收到 401 会提示输入令牌并保存在本浏览器 `localStorage`。
+- 中心服务管理 API 使用 `X-Admin-Token`（或 Bearer）；设备侧接口使用注册返回的 `device_id` + `device_secret`（只返回一次，请妥善保存）。中心管理令牌自动写入数据目录 `admin_token`（`0600`）。
+
+### 隐私边界
+
+- **人脸特征不出板**：成员人脸特征与比对库只保存在板端本地 `0600` 文件，不会上传到模型 API，也不会被云同步读取。视频流送给 MiniCPM 的是拼图画面（用于视觉理解复核），实时预览图仅在本机/局域网内经令牌鉴权传输。
+- **云同步传什么、不传什么**：云同步只上传 4 张结构化业务表——`viewer_seconds`（含 `member_label` 成员文字标签、`distance_m`、`sound_activity`）、`sessions`、`playback_segments`、`model_calls_audit`；**不上传**摄像头图片、原始录音、人脸特征向量或人脸库文件。如果录入了真实姓名作为成员标签，该文字标签会随同步上行，正式入户部署时建议使用匿名编号作为标签。
+- **正式部署建议**：云同步 MVP 原生为 HTTP，跨公网或多户正式部署时请在中心服务前加 HTTPS 反向代理（或 VPN/内网穿透加密隧道），并为每个家庭建立知情同意记录。
+
+## 仓库结构与常用脚本
+
+```text
+board/
+  src/                 # 板端核心模块（视觉前端、融合、声音状态、调参大脑、存储、云同步、HTTP、触控 UI）
+  src/web_assets/      # 板端/上位机 Web 前端（原生 HTML + JS，无外部 CDN 依赖）
+  assets/              # App 图标与应用清单模板
+configs/               # 示例配置（settings.example.json 等）与提示词模板（不含真实密钥）
+docs/                  # 快速上手、云同步文档与 README 配图
+scripts/               # 打包、安装、上位机 Web 后台、评估回放、云同步工具与开源自检
+server/                # 中心服务 MVP（center_server.py，仅依赖 Python 标准库）
+tests/                 # 148 项离线单元与集成测试（无需硬件）
+```
+
+常用脚本速查：
+
+| 脚本 | 用途 |
+|---|---|
+| `scripts/build_bundle.py` | 将板端模块打包为自包含三文件安装包（含密钥扫描） |
+| `scripts/board_tool.py` | 上板安全检查与安装：`check-package` / `status` / `set-key` / `install` / `archive` |
+| `scripts/host_control.py` | 上位机 Web 后台（`serve`）及命令行 `status` / `start` / `stop` |
+| `scripts/setup_secrets.py` | 交互式生成完整 `secrets.json` 并原子写入（`0600`） |
+| `scripts/ablation_replay.py` | 离线 `use_vlm` 消融重放，量化 MiniCPM 贡献度 |
+| `scripts/evaluate.py` | 离线广告段与逐秒标签评估指标计算并输出 Markdown |
+| `scripts/window_report.py` | 按时间窗从 `viewer_seconds` 计算正式注意力指标 |
+| `scripts/board_npu_bench.py` | 板端 NPU 延迟/内存基准与真实麦克风采集测试 |
+| `scripts/soak_monitor.py` | 长时间稳定性与资源占用采样监控 |
+| `scripts/acr_bootstrap.py` | 第三方识台桶与项目初始化辅助 |
+| `scripts/make_pseudo_tv.py` / `scripts/fetch_sipeed_dl.py` | 伪电视时间表生成（测试用）/ 松果官方公开模型下载辅助 |
+| `scripts/panel_registry.py` | 上位机 Web 后台的多家庭与多设备台账管理 |
+| `scripts/simulate_sync.py` | 本地一键模拟云同步闭环（不需要板子） |
+| `scripts/cloud_onboard.py` / `scripts/verify_cloud_sync.py` | 真机云同步注册写配置 / 联调验证 |
+
+## 文档
+
+- **[docs/QUICKSTART.md](docs/QUICKSTART.md)**：从环境准备、参数与密钥配置、上板启动、局域网访问令牌、首次使用流程（建档/录入/标定/导出）到隐私清单的完整上手说明。
+- **[docs/CLOUD_SYNC_MVP.md](docs/CLOUD_SYNC_MVP.md)**：云同步架构、本地模拟、管理 API、真机接入步骤、断网演练、重试语义与 API 一览。
+
+## 已知边界与说明
+
+- 观看距离为单目估算，精度受摆位与镜头视角影响，正式测量前请做卷尺标定；摄像头需固定位置并覆盖主要座位区。
+- MiniCPM-V 与 MiniCPM5 通过外部模型 API 调用，离线或无 MAP Key 时端侧 NPU 基础测量仍可运行，但视觉复核、识台（需访问第三方识台云服务）与智能调频不可用，系统会自动降级到本地规则并如实展示状态。
+- 云同步为 MVP 版本：提供单设备串行游标同步与批次幂等，尚未实现多角色权限体系、OIDC 登录、OTA 远程升级和大规模分布式部署；远程配置在心跳响应中下发，热生效范围有限。
+- 本仓库当前未附带开源许可证文件；第三方模型权重、官方开发包与外部服务的许可与使用条款遵循各自官方规定。
+
+<sub>识台服务说明：音频指纹识别由第三方云服务提供，仅在配置 `acr_lcd` 凭据后启用。</sub>
