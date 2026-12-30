@@ -6,7 +6,7 @@
 
 ![PineaMeter 系统架构与数据流](assets/architecture_flowchart.png)
 
-数据流向：摄像头与麦克风在板端完成 NPU 感知与声场判活，按需调用 MiniCPM-V（1B / 35B-A3B）与第三方音频指纹识台服务，经 `fusion.py` 按秒对齐后写入板端 SQLite；MiniCPM5-2B 读取近期统计在安全护栏内主动调频；交互端直接读取本地数据，云同步按需把结构化指标批量上传到中心服务。
+系统分为 **1. 松果派固件**（`board/`，板端采集、NPU 感知、MiniCPM 复核与调参、本地 SQLite 落库）、**2. 上位机**（`scripts/host_control.py serve` 启动的上位机 Web 后台，局域网连单台松果派做建档、标定与回放）和 **3. 数据大屏**（`server/center_server.py`，汇总多台云同步数据并提供 `/analytics` 全局大屏、`/households` 画像与 `/report` 汇报）三部分。云同步只上传结构化指标，不上传图片、录音与人脸特征向量。
 
 ## 1. 准备环境
 
