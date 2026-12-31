@@ -479,21 +479,51 @@ class AiIspFileController:
             ps.append(self.boot_configs_path)
         return ps
 
+    @staticmethod
+    def _extract_kv_value(text: str, key: str) -> str | None:
+        prefix = key + "="
+        for ln in str(text).splitlines():
+            s = ln.strip()
+            if s.startswith(prefix):
+                return s[len(prefix):].strip()
+        return None
+
     def capture_baseline(self) -> None:
         for p in self._targets():
             sp = str(p)
-            if sp not in self._baseline:
-                data = p.read_bytes()
-                self._baseline[sp] = data
-                if self.backup_dir is not None:
-                    try:
-                        self.backup_dir.mkdir(parents=True, exist_ok=True)
-                        bp = self.backup_dir / (p.name + ".orig")
-                        if not bp.exists():
-                            bp.write_bytes(data)
-                            os.chmod(bp, 0o600)
-                    except OSError:
-                        pass
+            if sp in self._baseline:
+                continue
+            cur_bytes = p.read_bytes()
+            bp = (self.backup_dir / (p.name + ".orig")) if self.backup_dir is not None else None
+
+            # Crash/power-loss recovery: if a persisted .orig from an earlier run exists and its
+            # maix_npu_ai_isp differs from current live file's value BEFORE this run modifies it,
+            # the previous run left modified value behind (SIGKILL / power cut). Restore ONLY that
+            # key from .orig into current file bytes so newer Wi-Fi/other settings are never clobbered.
+            is_boot_cfg = self.boot_configs_path is not None and p == self.boot_configs_path
+            if is_boot_cfg and bp is not None and bp.is_file():
+                try:
+                    orig_txt = bp.read_bytes().decode("utf-8", errors="ignore")
+                    cur_txt = cur_bytes.decode("utf-8", errors="ignore")
+                    orig_v = self._extract_kv_value(orig_txt, "maix_npu_ai_isp")
+                    cur_v = self._extract_kv_value(cur_txt, "maix_npu_ai_isp")
+                    if orig_v in ("0", "1") and cur_v != orig_v:
+                        fixed_txt = set_kv_conf_line(cur_txt, "maix_npu_ai_isp", orig_v)
+                        cur_bytes = fixed_txt.encode("utf-8")
+                        self._atomic_write(p, cur_bytes)
+                        if p == Path("/boot/configs"):
+                            refresh_sys_config_cache()
+                except Exception:
+                    pass
+
+            self._baseline[sp] = cur_bytes
+            if bp is not None and not bp.exists():
+                try:
+                    self.backup_dir.mkdir(parents=True, exist_ok=True)
+                    self._atomic_write(bp, cur_bytes)
+                    os.chmod(bp, 0o600)
+                except OSError:
+                    pass
 
     @staticmethod
     def _atomic_write(path: Path, data: bytes) -> None:

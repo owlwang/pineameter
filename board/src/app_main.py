@@ -732,6 +732,7 @@ class RuntimeEngine:
             pass
         self._ai_isp_startup_target = False
         self._ai_isp_auto_suggested: bool | None = None
+        self._ai_isp_auto_last_path = self.data_dir / "ai_isp_auto_last.json"
 
         self._ablation_running = False
         self._ablation_result: dict[str, Any] | None = None
@@ -1146,16 +1147,53 @@ class RuntimeEngine:
                     luma = pre_info.get("luma")
                     if exp_us is not None and 100.0 <= float(exp_us) <= 500000.0:
                         self._ai_isp_exp_ema_us = float(exp_us)
-                        target = float(exp_us) >= self.ai_isp_exp_on_us
+                        target = self._decide_auto_startup_from_exposure(float(exp_us))
                     elif luma is not None:
                         self._ai_isp_luma_ema = float(luma)
                         target = float(luma) < self.ai_isp_luma_on
+                if mode == "auto":
+                    self._save_last_auto_choice(bool(target))
 
             self._ai_isp_startup_target = bool(target)
             self._ai_isp_file_ctrl.apply_enabled(bool(target))
             refresh_sys_config_cache()
         except Exception as exc:
             self.ai_isp_last_error = f"startup_cfg:{type(exc).__name__}"
+
+    def _load_last_auto_choice(self) -> bool | None:
+        try:
+            p = getattr(self, "_ai_isp_auto_last_path", None)
+            if p is None or not p.is_file():
+                return None
+            d = json.loads(p.read_text(encoding="utf-8"))
+            v = d.get("auto_on") if isinstance(d, Mapping) else None
+            return bool(v) if isinstance(v, bool) else None
+        except Exception:
+            return None
+
+    def _save_last_auto_choice(self, on: bool) -> None:
+        try:
+            p = getattr(self, "_ai_isp_auto_last_path", None)
+            if p is None:
+                return
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_name(p.name + ".tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"auto_on": bool(on), "ts_ms": int(time.time() * 1000)}))
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, p)
+        except Exception:
+            pass
+
+    def _decide_auto_startup_from_exposure(self, exp_us: float) -> bool:
+        """Startup hysteresis: >= exp_on opens, <= exp_off closes, middle band keeps last auto choice (first time off)."""
+        if exp_us >= self.ai_isp_exp_on_us:
+            return True
+        if exp_us <= self.ai_isp_exp_off_us:
+            return False
+        prev = self._load_last_auto_choice()
+        return bool(prev) if prev is not None else False
 
     def _persist_ai_isp_mode_override(self, mode: str) -> None:
         try:

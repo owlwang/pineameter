@@ -449,3 +449,62 @@ def test_ai_isp_tool_description_matches_startup_only_behavior():
     desc = tool_by_name("tune_sampling")["function"]["description"]
     assert "下次启动" in desc and "启动时一次定档" in desc
     assert "重启相机数秒" not in desc
+
+
+def test_crash_recovery_baseline_restores_only_ai_isp_key_not_stale_wifi(tmp_path):
+    cfg = tmp_path / "configs"
+    bak = tmp_path / "bak"
+    initial = "maix_wifi_ssid=home_wifi\nmaix_npu_ai_isp=0\nother_key=keep\n"
+    cfg.write_text(initial, encoding="utf-8")
+
+    # Run 1: sets ai_isp=1 then is hard-killed (no restore_baseline call -> simulated power loss)
+    ctrl1 = AiIspFileController(ini_paths=None, boot_configs_path=cfg, backup_dir=bak)
+    ctrl1.apply_enabled(True)
+    assert "maix_npu_ai_isp=1" in cfg.read_text(encoding="utf-8")
+
+    # Meanwhile user changes Wi-Fi config on disk; leftover ai_isp=1 from crash stays on disk
+    cfg.write_text("maix_wifi_ssid=office_new_ssid\nmaix_npu_ai_isp=1\nother_key=keep\n", encoding="utf-8")
+
+    # Run 2: new controller with same backup_dir detects .orig ai_isp=0 and repairs ONLY maix_npu_ai_isp line
+    ctrl2 = AiIspFileController(ini_paths=None, boot_configs_path=cfg, backup_dir=bak)
+    ctrl2.apply_enabled(True)  # startup wants on: crash recovery first resets baseline to orig=0, then applies 1
+    # In-memory baseline should hold cleaned baseline (ai_isp=0, new wifi preserved)
+    restored = ctrl2.restore_baseline()
+    assert restored["restored_files"]  # live differed from baseline (had 1), so restored
+    txt = cfg.read_text(encoding="utf-8")
+    assert "maix_npu_ai_isp=0" in txt
+    assert "maix_npu_ai_isp=1" not in txt
+    assert "maix_wifi_ssid=office_new_ssid" in txt  # newer Wi-Fi NOT clobbered by stale .orig
+    assert "other_key=keep" in txt
+
+
+def test_auto_startup_hysteresis_remembers_choice_in_band(tmp_path):
+    class _PVis:
+        def __init__(self, exp_us):
+            self._e = exp_us
+        def precheck_light_for_startup(self, n_frames=12):
+            return {"exp_us": self._e, "luma": 120.0}
+
+    # First time in 22~35ms band (30ms): default False
+    e1, p1, o1 = _make_engine(tmp_path, mode="auto")
+    e1.vision = _PVis(30000.0)
+    e1._prepare_ai_isp_for_startup()
+    assert e1._ai_isp_startup_target is False
+    e1._ai_isp_file_ctrl.restore_baseline()
+
+    # Simulate a prior ON choice in band; a fresh engine in same data_dir keeps True at 30ms
+    e1._save_last_auto_choice(True)
+    e2, p2, o2 = _make_engine(tmp_path, mode="auto")
+    e2.vision = _PVis(30000.0)
+    e2._prepare_ai_isp_for_startup()
+    assert e2._ai_isp_startup_target is True  # hysteresis keeps previous ON in band
+    e2._ai_isp_file_ctrl.restore_baseline()
+
+    # Bright threshold <=22ms overrides memory to False; dim >=35ms overrides to True
+    e2.vision = _PVis(15000.0)
+    e2._prepare_ai_isp_for_startup()
+    assert e2._ai_isp_startup_target is False
+    e2.vision = _PVis(60000.0)
+    e2._prepare_ai_isp_for_startup()
+    assert e2._ai_isp_startup_target is True
+    e2._ai_isp_file_ctrl.restore_baseline()
