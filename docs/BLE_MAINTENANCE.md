@@ -172,3 +172,5 @@ python3 -m http.server 8899 --directory scripts
 - Mac 客户端通过真实 BLE 连接，完成服务/特征发现、`info` 读取、`get_status`（2 分片重组）、`scan_wifi`（扫到 19 个周边 2.4GHz/5GHz 热点且扫描后自身 Wi-Fi 保持在线）、`get_diagnostics`（8 项硬件/网络硬检查全部通过，1 项桌面未启动测量的 info 说明）；
 - 负向测试验证：短密码 `set_wifi` 被拒绝且不触碰 Wi-Fi、缺少 `confirm` 的 `reboot_device` 被拒绝且不重启、非白名单命令被拒绝；
 - 实测确认 BLE 运维服务在测量 App 运行、退出回到首页的全过程中持续在线，与测量 App 互不干扰。
+- **真实浏览器 Web Bluetooth 验证通过**：在桌面浏览器（Web Bluetooth 安全上下文页面）中通过系统蓝牙选择框连接板子（服务 UUID 过滤正常命中），GATT 特征订阅与 `get_status` 分片重组正常，设备型号/芯片、当前 SSID/IP、电量电压、温度、存储与内存、测量 App 状态、运行时长全部在网页状态卡片正确显示。
+- **整机断电重启自恢复验证通过**：板子物理断电重上电后，`pineameter-ble-maint.service` 自动拉起（`active`、本次启动 0 次异常重启），BLE 广播可被外部设备被动扫描发现（广播中包含本服务 UUID），无需人工干预即可供维护人员连接。
