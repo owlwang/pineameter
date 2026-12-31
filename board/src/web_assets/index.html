@@ -376,6 +376,7 @@
       <button class="nav-tab active" data-tab="monitor" type="button">实时监控</button>
       <button class="nav-tab" data-tab="enroll" type="button">成员录入<span class="badge" id="tabEnrollBadge">0</span></button>
       <button class="nav-tab" data-tab="registry" data-host-only="1" type="button" style="display:none">客户与设备</button>
+      <button class="nav-tab" data-tab="replay" type="button">历史回放</button>
       <a class="nav-ext-link" id="navBleMaintLink" data-host-only="1" href="/ble-maintenance" target="_blank" rel="noopener" style="display:none" title="在新标签页打开蓝牙 5.4 现场运维工具（Wi-Fi 配网、体检与日志）">蓝牙运维</a>
     </nav>
     <div class="top-target">
@@ -684,6 +685,101 @@
   </section>
 
   <!-- ================= TAB 2: ENROLLMENT WIZARD ================= -->
+  <section class="tab-panel" id="tab-replay" hidden>
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-bd">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <div>
+            <h3 class="card-title" style="margin:0">历史数据回放 <span class="badge" style="background:#fef3c7;color:#92400e">真实落库数据 · 非实时</span></h3>
+            <div class="muted small" style="margin-top:4px">读取本机 SQLite 已落库的秒级记录逐秒重播，复用实时监控画布绘制函数；回放过程不发起任何云端模型调用。</div>
+          </div>
+        </div>
+        <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px;align-items:center">
+          <select id="rpSessionSel" style="min-width:340px;max-width:540px;padding:7px 10px;border:1px solid var(--line);border-radius:6px;font-size:13px;background:var(--card);color:var(--ink)"></select>
+          <button class="sm" id="btnRpLoad" type="button">加载会话</button>
+          <button class="primary sm" id="btnRpPlay" type="button" disabled>播放</button>
+          <button class="sm" id="btnRpRestart" type="button" disabled>从头播</button>
+          <label style="font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px;margin:0">倍速
+            <select id="rpSpeed" style="padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)">
+              <option value="1">1× 原速</option><option value="2">2×</option><option value="5" selected>5×</option><option value="10">10×</option><option value="20">20×</option><option value="30">30×</option>
+            </select>
+          </label>
+        </div>
+        <div style="margin-top:10px;display:flex;align-items:center;gap:12px">
+          <input type="range" id="rpSlider" min="0" max="0" value="0" style="flex:1">
+          <span class="mono" id="rpProgressTxt" style="font-size:12px;color:var(--muted);min-width:200px;text-align:right">未加载会话</span>
+        </div>
+        <div class="muted small" id="rpStatusTxt" style="margin-top:6px">选择一段历史会话点击「加载会话」。</div>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi">
+        <div class="kpi-lbl">正在收看频道（回放）</div>
+        <div class="kpi-val" style="font-size:25px" id="rpChannel">—</div>
+        <div class="kpi-sub" id="rpTimeSub">原始时间 —</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">在场人数</div>
+        <div class="kpi-val"><span id="rpPresent">0</span><span class="kpi-unit">人</span></div>
+        <div class="kpi-sub">该秒落库在场人数</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">面向屏幕（严格口径）</div>
+        <div class="kpi-val"><span id="rpFacing">0</span><span class="kpi-unit">人</span></div>
+        <div class="kpi-sub">该秒落库视线朝向电视</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">平均观看距离</div>
+        <div class="kpi-val"><span id="rpDist">—</span><span class="kpi-unit">m</span></div>
+        <div class="kpi-sub">该秒在场观众距离均值</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">声音活动</div>
+        <div class="kpi-val" style="font-size:23px" id="rpSound">—</div>
+        <div class="kpi-sub">该秒落库声音状态</div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="card-hd">
+        <h3 class="card-title">整场人数曲线与回放游标</h3>
+        <span class="muted small">蓝线 = 在场人数 · 绿线 = 严格面向屏幕人数 · 竖线 = 当前回放位置</span>
+      </div>
+      <div class="card-bd">
+        <canvas id="rpTrendCanvas" width="1200" height="120" style="width:100%;height:110px;display:block;background:#f8fafc;border:1px solid var(--line);border-radius:6px"></canvas>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="card-hd">
+        <h3 class="card-title">回放画面 · 观众明细 · 姿势 · 表情</h3>
+        <span class="muted small" id="rpLegendTxt">与实时监控同一套画布绘制函数</span>
+      </div>
+      <div class="card-bd">
+        <div class="visual-panes">
+          <div class="pane-box pane-l">
+            <div class="pane-tag"><span>该秒在场观众明细</span><span class="muted" id="rpViewerCountTag">0 人</span></div>
+            <div class="pane-media" style="display:flex;align-items:center;justify-content:center;background:#f6f7f4;padding:10px">
+              <table style="width:100%;font-size:12px;border-collapse:collapse;background:#fff">
+                <thead><tr style="color:#667085;text-align:left"><th style="padding:6px">编号</th><th style="padding:6px">姿势</th><th style="padding:6px">视线</th><th style="padding:6px">距离</th></tr></thead>
+                <tbody id="rpViewersBody"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="pane-box pane-pose">
+            <div class="pane-tag"><span>姿势画布 · 坐姿 / 站姿 / 躺姿</span><span class="muted">回放</span></div>
+            <div class="pane-media"><canvas id="rpPoseCanvas" width="640" height="360"></canvas></div>
+          </div>
+          <div class="pane-box pane-expr">
+            <div class="pane-tag"><span>表情画布 · 独立显示</span><span class="muted">回放</span></div>
+            <div class="pane-media"><canvas id="rpExprCanvas" width="640" height="360"></canvas></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="tab-panel" id="tab-enroll" hidden>
     <div class="enroll-grid">
       <div class="card">
@@ -959,6 +1055,236 @@ async function jfetch(path, method, body, timeoutMs, _retried) {
   }
 }
 
+
+// ---------------- Historical session replay (reads SQLite via /api/replay; never calls cloud) ----------------
+const rpState = { sessions: [], sid: '', rows: [], info: null, idx: 0, playing: false, carry: 0, timer: null, sessionsLoaded: false };
+
+function rpFmtDur(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+}
+
+function drawReplayCanvases(people) {
+  const n = people.length;
+  const layout = slotLayoutForCount(n);
+  const poseC = el('rpPoseCanvas');
+  const exprC = el('rpExprCanvas');
+  if (!poseC || !exprC) return;
+  const drawGrid = (ctx) => {
+    ctx.fillStyle = '#f6f7f4'; ctx.fillRect(0, 0, 640, 360);
+    ctx.strokeStyle = '#e4e8e4'; ctx.lineWidth = 1.5;
+    if (n === 2) { ctx.beginPath(); ctx.moveTo(320, 30); ctx.lineTo(320, 330); ctx.stroke(); }
+    if (n === 3) { ctx.beginPath(); ctx.moveTo(214, 30); ctx.lineTo(214, 330); ctx.moveTo(426, 30); ctx.lineTo(426, 330); ctx.stroke(); }
+    if (n >= 4) { ctx.beginPath(); ctx.moveTo(320, 18); ctx.lineTo(320, 342); ctx.moveTo(20, 180); ctx.lineTo(620, 180); ctx.stroke(); }
+  };
+  const pctx = poseC.getContext('2d');
+  drawGrid(pctx);
+  people.forEach((p, i) => {
+    const slot = layout[Math.min(i, layout.length - 1)];
+    drawPoseFigure(pctx, slot.cx, slot.cy - 14, slot.scale, p.postureKey, PERSON_COLORS[p.colorIdx % PERSON_COLORS.length], p.subLabel, p.postureText);
+  });
+  if (!n) {
+    pctx.fillStyle = '#7d8782'; pctx.font = '15px -apple-system, "PingFang SC", sans-serif'; pctx.textAlign = 'center';
+    pctx.fillText('该秒无在场观众记录', 320, 180); pctx.textAlign = 'left';
+  }
+
+  const ectx = exprC.getContext('2d');
+  drawGrid(ectx);
+  people.forEach((p, i) => {
+    const slot = layout[Math.min(i, layout.length - 1)];
+    const px = slot.cx, py = slot.cy - 14;
+    const col = PERSON_COLORS[p.colorIdx % PERSON_COLORS.length];
+    const fr = Math.max(26, Math.round(38 * slot.scale + 8));
+    ectx.beginPath(); ectx.arc(px, py - 14, fr + 7, 0, Math.PI * 2);
+    ectx.strokeStyle = col; ectx.lineWidth = 3; ectx.stroke();
+    drawFaceCanvas(ectx, px, py - 14, fr, p.expression);
+    const tag = p.subLabel + ' · ' + p.expressionText;
+    ectx.font = (slot.scale < 0.8 ? '700 13px' : '700 15px') + ' -apple-system, "PingFang SC", sans-serif';
+    const tw = ectx.measureText(tag).width + 26;
+    const lh = slot.scale < 0.8 ? 22 : 26;
+    const ty = py - 14 + fr + (slot.scale < 0.8 ? 5 : 10);
+    ectx.fillStyle = '#ffffff'; ectx.strokeStyle = '#d2dbd5'; ectx.lineWidth = 1.5;
+    ectx.beginPath(); ectx.roundRect(px - tw / 2, ty, tw, lh, 6); ectx.fill(); ectx.stroke();
+    ectx.fillStyle = col; ectx.beginPath(); ectx.arc(px - tw / 2 + 10, ty + lh / 2, 4, 0, Math.PI * 2); ectx.fill();
+    ectx.fillStyle = '#1e2428'; ectx.textAlign = 'left'; ectx.textBaseline = 'middle';
+    ectx.save(); ectx.beginPath(); ectx.rect(px - tw / 2 + 18, ty, tw - 20, lh); ectx.clip();
+    ectx.fillText(tag, px - tw / 2 + 19, ty + lh / 2 + 0.5); ectx.restore();
+  });
+  if (!n) {
+    ectx.fillStyle = '#7d8782'; ectx.font = '15px -apple-system, "PingFang SC", sans-serif'; ectx.textAlign = 'center';
+    ectx.fillText('表情画布（微笑 / 平静 / 难过 / 惊讶 / 皱眉 / 看不清）', 320, 180); ectx.textAlign = 'left';
+  }
+}
+
+function drawReplayTrend() {
+  const c = el('rpTrendCanvas');
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  const W = c.width, H = c.height;
+  ctx.fillStyle = '#f8fafc'; ctx.fillRect(0, 0, W, H);
+  const rows = rpState.rows || [];
+  if (!rows.length) return;
+  let maxV = 1;
+  rows.forEach(r => { maxV = Math.max(maxV, r.present || 0); });
+  const px = (i) => 16 + (W - 32) * (rows.length === 1 ? 0 : i / (rows.length - 1));
+  const py = (v) => H - 14 - (H - 28) * (v / maxV);
+  const line = (key, col, width) => {
+    ctx.strokeStyle = col; ctx.lineWidth = width; ctx.beginPath();
+    rows.forEach((r, i) => { const x = px(i), y = py(r[key] || 0); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+    ctx.stroke();
+  };
+  line('present', '#2563eb', 2.5);
+  line('facing', '#16a34a', 2.0);
+  const gx = px(Math.min(rows.length - 1, rpState.idx));
+  ctx.strokeStyle = '#111827'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(gx, 6); ctx.lineTo(gx, H - 6); ctx.stroke();
+}
+
+function renderReplayFrame(idx) {
+  const rows = rpState.rows;
+  if (!rows.length) return;
+  const i = Math.max(0, Math.min(rows.length - 1, idx));
+  rpState.idx = i;
+  const f = rows[i];
+  setTxt('rpChannel', f.channel || '未锁定');
+  setTxt('rpPresent', String(f.present || 0));
+  setTxt('rpFacing', String(f.facing || 0));
+  setTxt('rpDist', f.avg_dist != null ? Number(f.avg_dist).toFixed(2) : '—');
+  setTxt('rpSound', f.sound || '—');
+  const dt = new Date((f.ts || 0) * 1000);
+  setTxt('rpTimeSub', '原始时间 ' + dt.toLocaleTimeString('zh-CN', {hour12: false}));
+  setTxt('rpProgressTxt', rpFmtDur(i) + ' / ' + rpFmtDur(rows.length - 1) + ' · 第 ' + (i + 1) + '/' + rows.length + ' 秒');
+  const sl = el('rpSlider');
+  if (sl) sl.value = String(i);
+
+  const vs = (f.viewers || []).filter(v => v.present).slice(0, 4).sort((a, b) => String(a.key || '').localeCompare(String(b.key || ''), undefined, {numeric: true}));
+  const people = vs.map((v, k) => {
+    const vid = String(v.key || ('V' + (k + 1)));
+    const m = /^V(\d+)$/.exec(vid);
+    const slotNum = m ? m[1] : String(k + 1);
+    const cIdx = m ? (parseInt(m[1], 10) - 1) % PERSON_COLORS.length : k % PERSON_COLORS.length;
+    return {
+      vid: vid,
+      subLabel: '观众 ' + slotNum,
+      postureKey: POST_KEY[v.posture] || 'unclear',
+      postureText: POST_LABEL[v.posture] || '看不清',
+      expression: v.expr || 'unclear',
+      expressionText: EXPR_LABEL[v.expr] || '看不清',
+      colorIdx: cIdx,
+      raw: v
+    };
+  });
+  drawReplayCanvases(people);
+  const tb = el('rpViewersBody');
+  if (tb) {
+    if (!people.length) {
+      tb.innerHTML = '<tr><td colspan="4" style="padding:12px;color:#7d8782;text-align:center">该秒未记录到在场观众</td></tr>';
+    } else {
+      tb.innerHTML = people.map(p => {
+        const v = p.raw;
+        const gazeTxt = v.facing ? '看屏幕(严格)' : (v.gaze === 'tv_estimated' ? '估计看屏' : (v.gaze || '—'));
+        return '<tr><td style="padding:6px;font-weight:600">' + p.vid + '</td><td style="padding:6px">' + p.postureText + '</td><td style="padding:6px">' + gazeTxt + '</td><td style="padding:6px">' + (v.dist != null ? Number(v.dist).toFixed(2) + 'm' : '—') + '</td></tr>';
+      }).join('');
+    }
+  }
+  setTxt('rpViewerCountTag', people.length + ' 人');
+  drawReplayTrend();
+}
+
+function pauseReplayPlayback() {
+  rpState.playing = false;
+  if (rpState.timer) { clearInterval(rpState.timer); rpState.timer = null; }
+  const b = el('btnRpPlay');
+  if (b) b.textContent = '播放';
+}
+
+function toggleReplayPlayback() {
+  if (!rpState.rows.length) return;
+  if (rpState.playing) { pauseReplayPlayback(); return; }
+  if (rpState.idx >= rpState.rows.length - 1) rpState.idx = 0;
+  rpState.playing = true;
+  rpState.carry = 0;
+  setTxt('btnRpPlay', '暂停');
+  const b = el('btnRpPlay'); if (b) b.textContent = '暂停';
+  rpState.timer = setInterval(() => {
+    if (!rpState.playing) return;
+    const sp = parseFloat((el('rpSpeed') || {}).value || '5') || 5;
+    rpState.carry += sp * 0.1;
+    const adv = Math.floor(rpState.carry);
+    if (adv >= 1) {
+      rpState.carry -= adv;
+      let next = rpState.idx + adv;
+      if (next >= rpState.rows.length) { next = rpState.rows.length - 1; pauseReplayPlayback(); }
+      renderReplayFrame(next);
+    }
+  }, 100);
+}
+
+async function loadReplaySessions(autoFirst) {
+  try {
+    setTxt('rpStatusTxt', '正在读取本机历史会话列表…');
+    const r = await jfetch('/api/replay?mode=sessions', 'GET', null, 12000);
+    const list = (r.sessions || []).filter(s => (s.seconds || 0) > 0 || (s.rows || 0) > 0);
+    rpState.sessions = list;
+    const sel = el('rpSessionSel');
+    if (!sel) return;
+    sel.innerHTML = '';
+    if (!list.length) {
+      const o = document.createElement('option'); o.textContent = '暂无带观众秒记录的历史会话'; sel.appendChild(o);
+      setTxt('rpStatusTxt', '当前数据库还没有观众秒级记录；先用本机做一段真人测量后再来回放。');
+      return;
+    }
+    const sorted = list.slice().sort((a, b) => (b.rows || 0) - (a.rows || 0));
+    sorted.forEach(s => {
+      const o = document.createElement('option');
+      o.value = s.session_id;
+      const dt = new Date(s.min_ts ? s.min_ts * 1000 : s.started_at_ms);
+      o.textContent = s.session_id + ' · ' + dt.toLocaleTimeString('zh-CN', {hour12: false}) + ' · 约 ' + s.span_s + ' 秒 · ' + s.rows + ' 行';
+      sel.appendChild(o);
+    });
+    const curExists = sorted.some(s => s.session_id === rpState.sid);
+    if (!curExists) rpState.sid = sorted[0].session_id;
+    sel.value = rpState.sid;
+    setTxt('rpStatusTxt', '找到 ' + sorted.length + ' 段可回放历史会话（按记录行数排序），点击「加载会话」。');
+    if (autoFirst && !rpState.rows.length) await loadReplaySessionData(rpState.sid);
+  } catch (e) {
+    setTxt('rpStatusTxt', '读取会话列表失败：' + e.message);
+  }
+}
+
+async function loadReplaySessionData(sid) {
+  sid = sid || (el('rpSessionSel') || {}).value || '';
+  if (!sid) return;
+  pauseReplayPlayback();
+  rpState.sid = sid;
+  try {
+    setTxt('rpStatusTxt', '正在从本机 SQLite 加载会话 ' + sid + ' …');
+    const r = await jfetch('/api/replay?mode=data&session_id=' + encodeURIComponent(sid) + '&limit=3600', 'GET', null, 20000);
+    rpState.rows = r.seconds || [];
+    rpState.info = r.session || {};
+    rpState.idx = 0; rpState.carry = 0;
+    const sl = el('rpSlider');
+    if (sl) sl.max = String(Math.max(0, rpState.rows.length - 1));
+    ['btnRpPlay', 'btnRpRestart'].forEach(id => { const b = el(id); if (b) b.disabled = rpState.rows.length === 0; });
+    if (rpState.rows.length) {
+      renderReplayFrame(0);
+      setTxt('rpStatusTxt', '已加载 ' + rpState.rows.length + ' 秒真实落库记录（会话 ' + sid + '，数据来自本地数据库，非实时）' + (r.truncated ? '；已达单次加载上限' : '。'));
+    } else {
+      setTxt('rpStatusTxt', '该会话没有可回放的观众秒记录。');
+    }
+  } catch (e) {
+    setTxt('rpStatusTxt', '加载回放数据失败：' + e.message);
+  }
+}
+
+el('btnRpLoad').addEventListener('click', () => loadReplaySessionData());
+el('btnRpPlay').addEventListener('click', toggleReplayPlayback);
+el('btnRpRestart').addEventListener('click', () => { if (rpState.rows.length) { pauseReplayPlayback(); renderReplayFrame(0); toggleReplayPlayback(); } });
+el('rpSlider').addEventListener('input', (ev) => { const v = parseInt(ev.target.value || '0', 10); if (rpState.rows.length) renderReplayFrame(isNaN(v) ? 0 : v); });
+el('rpSessionSel').addEventListener('change', (ev) => { loadReplaySessionData(ev.target.value); });
+
+
 // ---------------- Tabs & host-only visibility ----------------
 function applyHostVisibility() {
   document.querySelectorAll('[data-host-only]').forEach(n => {
@@ -971,13 +1297,15 @@ function applyHostVisibility() {
 function switchTab(t) {
   currentTab = t;
   document.querySelectorAll('.nav-tab').forEach(b => b.classList.toggle('active', b.getAttribute('data-tab') === t));
-  ['monitor', 'enroll', 'registry'].forEach(name => {
+  ['monitor', 'enroll', 'registry', 'replay'].forEach(name => {
     const target = name === 'registry' ? 'regDetails' : ('tab-' + name);
     const sec = el(target);
     if (sec) sec.hidden = (name !== t);
   });
   if (t === 'registry') loadRegistry(true);
   if (t === 'enroll') syncEnrollMemberSelect();
+  if (t === 'replay') loadReplaySessions(false);
+  if (t !== 'replay') pauseReplayPlayback();
   refreshState();
 }
 document.querySelectorAll('.nav-tab').forEach(b => {

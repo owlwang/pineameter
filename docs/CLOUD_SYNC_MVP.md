@@ -109,7 +109,7 @@ python3 scripts/load_test_sync.py \
 
 ### 2.4 自动化测试覆盖
 
-`tests/test_center_scale.py` 包含专项并发与可靠性测试，与原有测试合计 **264 项全部通过**，覆盖：
+`tests/test_center_scale.py` 包含专项并发与可靠性测试，与原有测试合计 **267 项全部通过**，覆盖：
 - 重叠行/不同 `batch_id` 与重复批次下计数器精确且重启不丢；
 - 24 路并发抢 1 个配对码恰好 1 个成功；30 路并发同 `batch_id` 全部 200 且只入库 1 次；
 - Gzip 炸弹与超行数批次拒绝且 0 部分写入；

@@ -278,7 +278,7 @@ def resolve_web_auth_token(settings: Mapping[str, Any] | None = None, explicit: 
 class EmbeddedWebServer:
     """In-process LAN dashboard server (no separate systemd daemon needed for initial app)."""
 
-    def __init__(self, host: str, port: int, dashboard_fn, agent_fn=None, state_fn=None, control_fn=None, preview_fn=None, raw_frame_fn=None, auth_token: str = ""):
+    def __init__(self, host: str, port: int, dashboard_fn, agent_fn=None, state_fn=None, control_fn=None, preview_fn=None, raw_frame_fn=None, auth_token: str = "", replay_fn=None):
         self.host = host
         self.auth_token = str(auth_token or "").strip()
         self.req_port = int(port)
@@ -288,6 +288,7 @@ class EmbeddedWebServer:
         self.control_fn = control_fn
         self.preview_fn = preview_fn
         self.raw_frame_fn = raw_frame_fn
+        self.replay_fn = replay_fn
         self.httpd = None
         self.thread = None
         self.actual_port = None
@@ -358,6 +359,15 @@ class EmbeddedWebServer:
                         self._json(outer.state_fn())
                     except Exception as exc:
                         self._json({"error": type(exc).__name__}, code=500)
+                elif path == "/api/replay":
+                    if outer.replay_fn is None:
+                        self._json({"ok": False, "error": "replay unavailable"}, code=503)
+                        return
+                    try:
+                        q = {k: (v[0] if v else "") for k, v in (parse_qs(urlparse(self.path).query) or {}).items()}
+                        self._json(outer.replay_fn(q))
+                    except Exception as exc:
+                        self._json({"ok": False, "error": type(exc).__name__}, code=500)
                 elif path == "/api/frame.jpg":
                     if outer.raw_frame_fn is None:
                         self._json({"error": "raw frame unavailable"}, code=503)
@@ -2293,6 +2303,24 @@ class RuntimeEngine:
             pass
         return {"mem_available_mb": mem_mb, "load_1m": load_1m}
 
+    def _replay_payload(self, query: dict) -> dict:
+        if self.storage is None:
+            return {"ok": False, "error": "storage not ready"}
+        mode = str((query or {}).get("mode") or "sessions")
+        if mode == "sessions":
+            return {"ok": True, "sessions": self.storage.replay_sessions(limit=20)}
+        if mode == "data":
+            sid = str(query.get("session_id") or "").strip()
+            if not sid or len(sid) > 80:
+                return {"ok": False, "error": "invalid session_id"}
+            try:
+                lim = int(float(query.get("limit") or 1800))
+            except Exception:
+                lim = 1800
+            lim = max(1, min(3600, lim))
+            return self.storage.replay_session_rows(sid, limit=lim)
+        return {"ok": False, "error": "unsupported mode"}
+
     def _state_payload(self) -> dict:
         import math
 
@@ -2511,7 +2539,7 @@ class RuntimeEngine:
                     pass
 
                 if self.use_web:
-                    self.web_server = EmbeddedWebServer(self.http_host, self.req_web_port, self._dashboard_payload, agent_fn=self._run_agent_sync, state_fn=self._state_payload, control_fn=self._control_web, preview_fn=self._preview_jpeg, raw_frame_fn=self._raw_frame_jpeg, auth_token=self.web_auth_token)
+                    self.web_server = EmbeddedWebServer(self.http_host, self.req_web_port, self._dashboard_payload, agent_fn=self._run_agent_sync, state_fn=self._state_payload, control_fn=self._control_web, preview_fn=self._preview_jpeg, raw_frame_fn=self._raw_frame_jpeg, auth_token=self.web_auth_token, replay_fn=self._replay_payload)
                     self.web_server.start()
 
                 try:

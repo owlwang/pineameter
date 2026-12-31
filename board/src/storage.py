@@ -298,6 +298,130 @@ class Storage:
                 rows.append(d)
             return rows
 
+    def replay_sessions(self, limit: int = 20) -> list[dict[str, Any]]:
+        """List recent sessions with indexed row/second counts for timeline replay (read-only)."""
+        lim = max(1, min(50, int(limit or 20)))
+        with self._lock:
+            srows = self._conn.execute(
+                "SELECT session_id, started_at_ms, ended_at_ms FROM sessions ORDER BY started_at_ms DESC LIMIT ?",
+                (lim,),
+            ).fetchall()
+            out: list[dict[str, Any]] = []
+            for sr in srows:
+                sid = str(sr["session_id"])
+                agg = self._conn.execute(
+                    "SELECT COUNT(*) AS rows_n, COUNT(DISTINCT ts_sec) AS sec_n, MIN(ts_sec) AS min_ts, MAX(ts_sec) AS max_ts "
+                    "FROM viewer_seconds WHERE session_id=?",
+                    (sid,),
+                ).fetchone()
+                rows_n = int(agg["rows_n"] or 0)
+                min_ts = agg["min_ts"]
+                max_ts = agg["max_ts"]
+                out.append({
+                    "session_id": sid,
+                    "started_at_ms": int(sr["started_at_ms"] or 0),
+                    "ended_at_ms": int(sr["ended_at_ms"] or 0) if sr["ended_at_ms"] else None,
+                    "rows": rows_n,
+                    "seconds": int(agg["sec_n"] or 0),
+                    "min_ts": int(min_ts) if min_ts is not None else None,
+                    "max_ts": int(max_ts) if max_ts is not None else None,
+                    "span_s": int(max_ts - min_ts + 1) if (min_ts is not None and max_ts is not None) else 0,
+                })
+            return out
+
+    def replay_session_rows(self, session_id: str, limit: int = 1800) -> dict[str, Any]:
+        """Return per-second aggregated replay frames for a recorded session (read-only, indexed)."""
+        sid = str(session_id or "").strip()
+        if not sid or len(sid) > 80:
+            return {"ok": False, "error": "invalid session_id"}
+        lim = max(1, min(3600, int(limit or 1800)))
+        with self._lock:
+            srow = self._conn.execute(
+                "SELECT session_id, started_at_ms, ended_at_ms FROM sessions WHERE session_id=?",
+                (sid,),
+            ).fetchone()
+            raw = self._conn.execute(
+                "SELECT v.ts_sec, v.viewer_key, v.present, v.posture, v.gaze_target, v.facing_tv, v.expression, "
+                "v.channel_id, v.audio_state, e.distance_m, e.sound_activity "
+                "FROM viewer_seconds v LEFT JOIN viewer_second_extra e "
+                "ON e.session_id=v.session_id AND e.ts_sec=v.ts_sec AND e.viewer_key=v.viewer_key "
+                "WHERE v.session_id=? ORDER BY v.ts_sec, v.viewer_key LIMIT ?",
+                (sid, lim * 16),
+            ).fetchall()
+            segs = self._conn.execute(
+                "SELECT channel_id, channel_name, content_type, start_ts_ms, end_ts_ms FROM playback_segments "
+                "WHERE session_id=? ORDER BY start_ts_ms ASC",
+                (sid,),
+            ).fetchall()
+            cid_names = {str(s["channel_id"]): str(s["channel_name"]) for s in segs if s["channel_id"] and s["channel_name"]}
+            seg_ranges = []
+            for s in segs:
+                if not s["channel_name"]:
+                    continue
+                t0 = int(s["start_ts_ms"] or 0) // 1000
+                t1 = (int(s["end_ts_ms"]) // 1000) if s["end_ts_ms"] else (10**12)
+                if t1 >= t0:
+                    seg_ranges.append((t0, t1, str(s["channel_name"])))
+
+        by_sec: dict[int, list] = {}
+        order: list[int] = []
+        for r in raw:
+            ts = int(r["ts_sec"])
+            if ts not in by_sec:
+                if len(by_sec) >= lim:
+                    continue
+                by_sec[ts] = []
+                order.append(ts)
+            by_sec[ts].append(r)
+        order.sort()
+
+        def ch_for(ts: int, r0) -> str:
+            for t0, t1, nm in seg_ranges:
+                if t0 <= ts <= t1:
+                    return nm
+            cid = r0["channel_id"] if r0 is not None else None
+            if cid and str(cid) in cid_names:
+                return cid_names[str(cid)]
+            return "未锁定"
+
+        frames: list[dict[str, Any]] = []
+        for ts in order:
+            rows = by_sec[ts]
+            present_rows = [r for r in rows if r["present"]]
+            facing_n = sum(1 for r in present_rows if r["facing_tv"])
+            dists = [float(r["distance_m"]) for r in present_rows if r["distance_m"] is not None and float(r["distance_m"]) > 0]
+            snd = next((str(r["sound_activity"]) for r in rows if r["sound_activity"]), None)
+            if not snd:
+                au = str(rows[0]["audio_state"] or "") if rows else ""
+                snd = "静音" if ("SILENT" in au.upper() or "MUTED" in au.upper()) else ("有声" if au else "-")
+            vlist = []
+            for r in rows[:12]:
+                vlist.append({
+                    "key": str(r["viewer_key"]),
+                    "present": bool(r["present"]),
+                    "posture": str(r["posture"] or "unclear"),
+                    "expr": str(r["expression"] or "unclear"),
+                    "facing": bool(r["facing_tv"]),
+                    "gaze": str(r["gaze_target"] or "unclear"),
+                    "dist": round(float(r["distance_m"]), 2) if r["distance_m"] is not None else None,
+                })
+            frames.append({
+                "ts": ts,
+                "present": len(present_rows),
+                "facing": facing_n,
+                "avg_dist": round(sum(dists) / len(dists), 2) if dists else None,
+                "channel": ch_for(ts, rows[0] if rows else None),
+                "sound": snd[:16],
+                "viewers": vlist,
+            })
+
+        info = {
+            "session_id": sid,
+            "started_at_ms": int(srow["started_at_ms"] or 0) if srow else (frames[0]["ts"] * 1000 if frames else 0),
+            "ended_at_ms": int(srow["ended_at_ms"]) if (srow and srow["ended_at_ms"]) else None,
+        }
+        return {"ok": True, "session": info, "seconds": frames, "count": len(frames), "truncated": len(order) >= lim}
+
     def export_csv(self, table: str, out_path: str | Path, session_id: str | None = None) -> int:
         if table not in ("playback_segments", "viewer_seconds"):
             raise ValueError("table must be playback_segments or viewer_seconds")

@@ -44,7 +44,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEVKIT = Path(os.environ.get("PINEACAM_DEVKIT_ROOT", str(ROOT / "vendor" / "pineacam-devkit")))
 CLI = ["python3", "-B", "skills/maixpy/scripts/maixpy_skill/cli.py"]
 BUNDLE_MAIN = ROOT / "dist" / "board_app" / "main.py"
-BOARD_GET_ALLOWLIST = ("/api/state", "/api/dashboard", "/api/preview.jpg", "/api/frame.jpg")
+BOARD_GET_ALLOWLIST = ("/api/state", "/api/dashboard", "/api/preview.jpg", "/api/frame.jpg", "/api/replay")
 DEDICATED_SSH_KEY = Path.home() / ".ssh" / "pineacam_ed25519"
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "private-notes" / "host_config.json"
@@ -924,11 +924,11 @@ class HostHandler(BaseHTTPRequestHandler):
 
     def _proxy_board(self, method: str, upstream_path: str, body_obj: dict | None = None) -> None:
         m = self.manager
-        code, raw = m._http_json(method, upstream_path, body=body_obj, timeout=6.0)
+        code, raw = m._http_json(method, upstream_path, body=body_obj, timeout=8.0)
         if code == 0:
             self._json({"ok": False, "error": "板端 App 当前未连接（请先点启动 App）"}, code=503)
             return
-        ctype = "image/jpeg" if upstream_path.endswith(".jpg") else "application/json; charset=utf-8"
+        ctype = "image/jpeg" if upstream_path.split("?", 1)[0].endswith(".jpg") else "application/json; charset=utf-8"
         self._send(code, raw, ctype)
 
     def do_GET(self) -> None:
@@ -946,7 +946,7 @@ class HostHandler(BaseHTTPRequestHandler):
         elif path == "/api/registry":
             self._json(self.manager.registry.snapshot(current_ip=self.manager.board_ip))
         elif path in BOARD_GET_ALLOWLIST:
-            self._proxy_board("GET", path)
+            self._proxy_board("GET", self.path)
         else:
             self._json({"error": "not found"}, code=404)
 

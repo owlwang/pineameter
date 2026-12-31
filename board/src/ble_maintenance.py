@@ -181,7 +181,7 @@ class MaintenanceBackend:
         sleep_fn: Callable[[float], None] = time.sleep,
         command_runner: Callable[..., Any] = subprocess.run,
         tcp_connect_check: Callable[[str, int, float], bool] | None = None,
-        scan_wait_s: float = 2.5,
+        scan_wait_s: float = 4.0,
     ):
         self._wifi_factory = wifi_factory or _default_wifi_factory
         self._wifi = None

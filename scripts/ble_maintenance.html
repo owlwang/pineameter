@@ -550,7 +550,7 @@
       + ' · ' + (st.mem_available_mb != null ? ('内存可用 ' + fmtMb(st.mem_available_mb)) : '-');
     const m = st.measurement || {};
     el('stApp').textContent = m.running
-      ? ('运行中（在场 ' + (m.present_viewers != null ? m.present_viewers : '-') + ' 人）')
+      ? (m.present_viewers != null ? ('运行中（在场 ' + m.present_viewers + ' 人）') : '运行中')
       : '未在运行（桌面首页或已退出）';
     el('stUp').textContent = st.uptime_s != null
       ? (Math.floor(st.uptime_s / 3600) + ' 小时 ' + Math.floor((st.uptime_s % 3600) / 60) + ' 分')
