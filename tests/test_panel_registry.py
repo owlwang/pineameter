@@ -203,6 +203,11 @@ def test_index_html_registry_markup_and_js_syntax():
     reg_open_tag = html[reg_tag_start:reg_tag_end]
     assert 'data-host-only="1"' in reg_open_tag, reg_open_tag
     assert "querySelectorAll('[data-host-only]')" in html
+    # BLE maintenance entry point: host-only, opens in new tab, must NOT trigger switchTab (not .nav-tab)
+    assert 'id="navBleMaintLink"' in html and 'href="/ble-maintenance"' in html
+    nav_ble_tag = html[html.rindex("<a", 0, html.index('id="navBleMaintLink"')):html.index(">", html.index('id="navBleMaintLink"'))]
+    assert 'data-host-only="1"' in nav_ble_tag and 'target="_blank"' in nav_ble_tag
+    assert 'nav-ext-link' in nav_ble_tag and 'nav-tab' not in nav_ble_tag
     # Separated clean posture & expression canvases (no raw noisy keypoint skeleton)
     assert 'id="poseCanvas"' in html and 'id="exprCanvas"' in html and 'id="sceneCanvas"' not in html
     assert "const POST_KEY = {sitting:'sitting', standing:'standing', lying:'lying'};" in html

@@ -97,7 +97,12 @@
     height: 56px; background: transparent; border: none; border-bottom: 2px solid transparent;
     border-radius: 0; padding: 0 14px; font-size: 13px; color: var(--muted); font-weight: 500;
   }
-  .nav-tab:hover { background: transparent; color: var(--ink); }
+  .nav-tab:hover, .nav-ext-link:hover { background: transparent; color: var(--ink); }
+  .nav-ext-link {
+    height: 56px; display: inline-flex; align-items: center; padding: 0 14px;
+    font-size: 13px; color: var(--muted); font-weight: 500; text-decoration: none;
+    border-bottom: 2px solid transparent;
+  }
   .nav-tab.active { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
   .nav-tab .badge {
     display: inline-block; margin-left: 5px; padding: 0 6px; height: 18px; line-height: 18px;
@@ -371,6 +376,7 @@
       <button class="nav-tab active" data-tab="monitor" type="button">实时监控</button>
       <button class="nav-tab" data-tab="enroll" type="button">成员录入<span class="badge" id="tabEnrollBadge">0</span></button>
       <button class="nav-tab" data-tab="registry" data-host-only="1" type="button" style="display:none">客户与设备</button>
+      <a class="nav-ext-link" id="navBleMaintLink" data-host-only="1" href="/ble-maintenance" target="_blank" rel="noopener" style="display:none" title="在新标签页打开蓝牙 5.4 现场运维工具（Wi-Fi 配网、体检与日志）">蓝牙运维</a>
     </nav>
     <div class="top-target">
       <span class="target-pill"><span id="topChannelText" class="txt-idle">电视: —</span></span>
