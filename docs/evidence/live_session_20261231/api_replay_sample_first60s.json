@@ -1,0 +1,1152 @@
+{
+  "ok": true,
+  "session": {
+    "session_id": "sess_20261231_215343",
+    "started_at_ms": 1798725223526,
+    "ended_at_ms": 1798726476658
+  },
+  "note": "截取前 60 秒样本展示 /api/replay 返回结构（完整会话为 441 秒记录）",
+  "count": 60,
+  "seconds": [
+    {
+      "ts": 1798725896,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": null,
+      "channel": "未锁定",
+      "sound": "有声",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "unclear",
+          "expr": "unclear",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": null
+        }
+      ]
+    },
+    {
+      "ts": 1798725897,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 2.69,
+      "channel": "未锁定",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "unclear",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 2.69
+        }
+      ]
+    },
+    {
+      "ts": 1798725898,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.06,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "unclear",
+          "expr": "unclear",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.06
+        }
+      ]
+    },
+    {
+      "ts": 1798725899,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.06,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "unclear",
+          "expr": "unclear",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.06
+        }
+      ]
+    },
+    {
+      "ts": 1798725900,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 0.96,
+      "channel": "未锁定",
+      "sound": "节目有声",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "unclear",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 0.96
+        }
+      ]
+    },
+    {
+      "ts": 1798725901,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 2.11,
+      "channel": "未锁定",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "unclear",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 2.11
+        }
+      ]
+    },
+    {
+      "ts": 1798725902,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.73,
+      "channel": "未锁定",
+      "sound": "节目有声",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "unclear",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.73
+        }
+      ]
+    },
+    {
+      "ts": 1798725903,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.25,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "unclear",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725904,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.25,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "unclear",
+          "expr": "unclear",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725905,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.15,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "unclear",
+          "expr": "unclear",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.15
+        }
+      ]
+    },
+    {
+      "ts": 1798725906,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.25,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725907,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.25,
+      "channel": "未锁定",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725908,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.25,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725909,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.25,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725910,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.25,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725911,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.44,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.44
+        }
+      ]
+    },
+    {
+      "ts": 1798725912,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.44,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.44
+        }
+      ]
+    },
+    {
+      "ts": 1798725913,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.44,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.44
+        }
+      ]
+    },
+    {
+      "ts": 1798725914,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.44,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.44
+        }
+      ]
+    },
+    {
+      "ts": 1798725915,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.44,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.44
+        }
+      ]
+    },
+    {
+      "ts": 1798725916,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.44,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.44
+        }
+      ]
+    },
+    {
+      "ts": 1798725917,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.15,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.15
+        }
+      ]
+    },
+    {
+      "ts": 1798725918,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.15,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.15
+        }
+      ]
+    },
+    {
+      "ts": 1798725919,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.15,
+      "channel": "未锁定",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.15
+        }
+      ]
+    },
+    {
+      "ts": 1798725920,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.15,
+      "channel": "未锁定",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.15
+        }
+      ]
+    },
+    {
+      "ts": 1798725921,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.15,
+      "channel": "未锁定",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.15
+        }
+      ]
+    },
+    {
+      "ts": 1798725922,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.34,
+      "channel": "未锁定",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.34
+        }
+      ]
+    },
+    {
+      "ts": 1798725923,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.34,
+      "channel": "未锁定",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.34
+        }
+      ]
+    },
+    {
+      "ts": 1798725924,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.34,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.34
+        }
+      ]
+    },
+    {
+      "ts": 1798725925,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.34,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.34
+        }
+      ]
+    },
+    {
+      "ts": 1798725926,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.34,
+      "channel": "未锁定",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.34
+        }
+      ]
+    },
+    {
+      "ts": 1798725927,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.25,
+      "channel": "未锁定",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725928,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.25,
+      "channel": "未锁定",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725929,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.25,
+      "channel": "未锁定",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "away",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725930,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.25,
+      "channel": "未锁定",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "away",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725931,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.25,
+      "channel": "未锁定",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "away",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725932,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.25,
+      "channel": "未锁定",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "away",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725933,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.25,
+      "channel": "未锁定",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725934,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.25,
+      "channel": "CCTV1",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725935,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.25,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725936,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.25,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.25
+        }
+      ]
+    },
+    {
+      "ts": 1798725937,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.15,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.15
+        }
+      ]
+    },
+    {
+      "ts": 1798725938,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.15,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.15
+        }
+      ]
+    },
+    {
+      "ts": 1798725939,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.15,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.15
+        }
+      ]
+    },
+    {
+      "ts": 1798725941,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.15,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.15
+        }
+      ]
+    },
+    {
+      "ts": 1798725942,
+      "present": 1,
+      "facing": 0,
+      "avg_dist": 1.15,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": false,
+          "gaze": "tv_estimated",
+          "dist": 1.15
+        }
+      ]
+    },
+    {
+      "ts": 1798725943,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 2.02,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 2.02
+        }
+      ]
+    },
+    {
+      "ts": 1798725944,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 2.02,
+      "channel": "CCTV1",
+      "sound": "节目有声",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 2.02
+        }
+      ]
+    },
+    {
+      "ts": 1798725945,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 2.02,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 2.02
+        }
+      ]
+    },
+    {
+      "ts": 1798725946,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 2.02,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 2.02
+        }
+      ]
+    },
+    {
+      "ts": 1798725947,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 2.02,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 2.02
+        }
+      ]
+    },
+    {
+      "ts": 1798725948,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 2.02,
+      "channel": "CCTV1",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 2.02
+        }
+      ]
+    },
+    {
+      "ts": 1798725949,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 2.11,
+      "channel": "CCTV1",
+      "sound": "静音",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 2.11
+        }
+      ]
+    },
+    {
+      "ts": 1798725950,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 2.11,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 2.11
+        }
+      ]
+    },
+    {
+      "ts": 1798725951,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 2.11,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 2.11
+        }
+      ]
+    },
+    {
+      "ts": 1798725952,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 2.11,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 2.11
+        }
+      ]
+    },
+    {
+      "ts": 1798725953,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 2.11,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 2.11
+        }
+      ]
+    },
+    {
+      "ts": 1798725954,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.92,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.92
+        }
+      ]
+    },
+    {
+      "ts": 1798725955,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.92,
+      "channel": "CCTV1",
+      "sound": "人声活动",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.92
+        }
+      ]
+    },
+    {
+      "ts": 1798725956,
+      "present": 1,
+      "facing": 1,
+      "avg_dist": 1.92,
+      "channel": "CCTV1",
+      "sound": "节目有声",
+      "viewers": [
+        {
+          "key": "V1",
+          "present": true,
+          "posture": "sitting",
+          "expr": "neutral",
+          "facing": true,
+          "gaze": "tv",
+          "dist": 1.92
+        }
+      ]
+    }
+  ]
+}

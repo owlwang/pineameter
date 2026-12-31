@@ -1,0 +1,43 @@
+{
+  "ok": true,
+  "span_seconds": 6972,
+  "min_ts": 1798450314,
+  "max_ts": 1798457285,
+  "events_total": 7415,
+  "vlm_events": 900,
+  "geom_events": 6515,
+  "off": {
+    "present_person_s": 6515,
+    "facing_tv_person_s": 0,
+    "phone_person_s": 0,
+    "known_gaze_pct": 98.66,
+    "known_posture_pct": 0.0,
+    "known_expr_pct": 0.0,
+    "attention_rate_est": 0.0
+  },
+  "on": {
+    "present_person_s": 6528,
+    "facing_tv_person_s": 2472,
+    "phone_person_s": 75,
+    "known_gaze_pct": 97.72,
+    "known_posture_pct": 93.31,
+    "known_expr_pct": 66.33,
+    "attention_rate_est": 0.1909
+  },
+  "delta": {
+    "present_person_s": 13,
+    "facing_tv_person_s": 2472,
+    "phone_person_s": 75,
+    "known_gaze_pp": -0.94,
+    "known_posture_pp": 93.31,
+    "known_expr_pp": 66.33,
+    "attention_rate_diff": 0.1909
+  },
+  "diff_cells": {
+    "gaze_changed": 2844,
+    "posture_changed": 6102,
+    "expr_changed": 4349,
+    "present_changed": 13,
+    "union_viewer_seconds": 6539
+  }
+}
