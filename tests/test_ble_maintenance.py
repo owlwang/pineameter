@@ -200,6 +200,7 @@ def test_logs_include_ble_journal_redacted_and_filter_bridge_ips(tmp_path):
                 "2: wlan0 inet 192.168.1.50/24 brd 192.168.1.255 scope global wlan0\n"
                 "3: docker0 inet 172.17.0.1/16 scope global docker0\n"
                 "4: br-abc123 inet 172.18.0.1/16 scope global br-abc123\n"
+                "5: usb0 inet 10.228.124.1/24 scope global usb0\n"
             )
         return R()
 

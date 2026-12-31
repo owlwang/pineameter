@@ -225,7 +225,7 @@ class MaintenanceBackend:
                 for line in str(r.stdout).splitlines():
                     parts = line.split()
                     if len(parts) >= 4 and parts[2] == "inet":
-                        if parts[1].startswith(("docker", "br-", "veth", "virbr")):
+                        if parts[1].startswith(("docker", "br-", "veth", "virbr", "usb")):
                             continue
                         ip = parts[3].split("/")[0]
                         if ip not in out:
