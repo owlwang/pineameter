@@ -7,66 +7,287 @@
 <style>
   :root {
     color-scheme: light;
-    --bg: #f4f6f8;
+    --bg: #f5f6f8;
     --card: #ffffff;
-    --ink: #1c2530;
-    --muted: #5b6774;
-    --line: #d8dee6;
+    --sub: #fafbfc;
+    --ink: #1f2937;
+    --muted: #667085;
+    --line: #dde1e7;
+    --line-soft: #eef0f3;
     --accent: #1f5eff;
     --accent-hover: #184bd1;
-    --ok: #1b7a3d;
-    --warn: #9a6200;
+    --accent-soft: #eef4ff;
+    --ok: #16733a;
+    --warn: #946200;
     --fail: #b42318;
+    --fs-xs: 12px;
+    --fs-sm: 13px;
+    --fs-h2: 15px;
+    --fs-h1: 18px;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--ink); line-height: 1.55; }
-  .wrap { max-width: 1080px; margin: 0 auto; padding: 20px 16px 40px; }
-  .hd { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 16px; }
-  h1 { font-size: 20px; margin: 0; font-weight: 650; }
-  .hd-actions { display: flex; align-items: center; gap: 10px; }
-  .pill { display: inline-block; padding: 3px 10px; border-radius: 4px; font-size: 13px; border: 1px solid var(--line); background: var(--card); color: var(--muted); }
-  .pill.on { color: var(--ok); border-color: var(--ok); }
-  .notice { background: #fff8e6; border: 1px solid #eccb6b; color: #5b4300; padding: 12px 14px; border-radius: 6px; margin-bottom: 14px; font-size: 14px; }
-  .notice code { background: rgba(0,0,0,0.06); padding: 1px 5px; border-radius: 3px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
-  .card h2 { font-size: 16px; margin: 0 0 10px; font-weight: 650; }
-  .muted { color: var(--muted); font-size: 13px; }
-  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
-  button { font: inherit; font-size: 14px; padding: 7px 14px; border-radius: 5px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
-  button:hover:not(:disabled) { background: var(--accent-hover); }
-  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: var(--fs-sm);
+    background: var(--bg);
+    color: var(--ink);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 20px 16px 32px; }
+
+  /* Top bar */
+  .hd {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 14px 18px;
+    margin-bottom: 14px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .hd-title h1 { font-size: var(--fs-h1); margin: 0; font-weight: 600; line-height: 1.35; }
+  .hd-title p { margin: 3px 0 0; font-size: var(--fs-xs); color: var(--muted); }
+  .hd-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 6px;
+    font-size: var(--fs-xs);
+    border: 1px solid var(--line);
+    background: var(--sub);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .pill.on { color: var(--ok); border-color: #b7dfc5; background: #f2fbf5; }
+
+  .notice {
+    background: #fffaeb;
+    border: 1px solid #f3d27a;
+    color: #5c4300;
+    padding: 10px 14px;
+    border-radius: 8px;
+    margin-bottom: 14px;
+    font-size: var(--fs-sm);
+  }
+  .notice code { background: rgba(0,0,0,0.06); padding: 1px 5px; border-radius: 4px; font-size: var(--fs-xs); }
+
+  /* Grid and cards */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    align-items: stretch;
+  }
+  .full { grid-column: 1 / -1; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .card-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 16px;
+    min-height: 53px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .card-hd h2 { margin: 0; font-size: var(--fs-h2); font-weight: 600; line-height: 32px; }
+  .hd-btns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .card-bd { padding: 12px 16px 14px; flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .card-foot { margin-top: auto; padding-top: 10px; }
+
+  .desc { margin: 0 0 10px; font-size: var(--fs-xs); color: var(--muted); line-height: 18px; min-height: 36px; }
+
+  /* Buttons: single consistent height and font size everywhere */
+  button {
+    font-family: inherit;
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    height: 32px;
+    line-height: 30px;
+    padding: 0 12px;
+    border-radius: 6px;
+    border: 1px solid var(--accent);
+    background: var(--accent);
+    color: #fff;
+    cursor: pointer;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  button:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
   button.sec { background: var(--card); color: var(--ink); border-color: var(--line); }
-  button.sec:hover:not(:disabled) { background: #eef2f7; }
-  button.danger { background: var(--card); color: var(--fail); border-color: var(--fail); }
-  button.danger:hover:not(:disabled) { background: #fdf0ee; }
-  label { display: block; font-size: 13px; color: var(--muted); margin-top: 10px; }
-  input[type=text], input[type=password], input[type=number] { width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; margin-top: 4px; color: var(--ink); background: #fff; }
-  input:focus { outline: 2px solid #b8ccff; border-color: var(--accent); }
-  dl.kv { display: grid; grid-template-columns: 108px 1fr; gap: 6px 10px; margin: 10px 0 12px; font-size: 14px; }
-  dl.kv dt { color: var(--muted); }
-  dl.kv dd { margin: 0; word-break: break-all; font-variant-numeric: tabular-nums; }
-  .ap-list { max-height: 190px; overflow-y: auto; border: 1px solid var(--line); border-radius: 5px; margin-top: 8px; }
-  .ap-item { display: flex; justify-content: space-between; gap: 8px; padding: 7px 10px; border-bottom: 1px solid #eef1f5; cursor: pointer; font-size: 14px; }
-  .ap-item:last-child { border-bottom: none; }
-  .ap-item:hover { background: #f0f5ff; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
-  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--muted); font-weight: 600; }
+  button.sec:hover:not(:disabled) { background: var(--sub); border-color: #c6ccd4; }
+  button.danger { background: var(--card); color: var(--fail); border-color: #f1c2bd; }
+  button.danger:hover:not(:disabled) { background: #fef5f4; border-color: var(--fail); }
+  .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 32px; }
+
+  /* Key-value status list */
+  dl.kv {
+    display: grid;
+    grid-template-columns: 82px minmax(0, 1fr);
+    column-gap: 12px;
+    margin: 0;
+    font-size: var(--fs-sm);
+    line-height: 20px;
+  }
+  dl.kv dt { color: var(--muted); padding: 7px 0; border-bottom: 1px solid var(--line-soft); }
+  dl.kv dd {
+    margin: 0;
+    padding: 7px 0;
+    border-bottom: 1px solid var(--line-soft);
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: break-word;
+  }
+  dl.kv > :nth-last-child(-n+2) { border-bottom: none; }
+
+  .meta-line {
+    min-height: 32px;
+    display: flex;
+    align-items: center;
+    font-size: var(--fs-xs);
+    color: var(--muted);
+  }
+  .result-box { font-size: var(--fs-xs); line-height: 18px; min-height: 28px; padding: 4px 0; color: var(--muted); }
   .lv-ok { color: var(--ok); font-weight: 600; }
   .lv-warn { color: var(--warn); font-weight: 600; }
   .lv-fail { color: var(--fail); font-weight: 600; }
   .lv-info { color: var(--muted); font-weight: 600; }
-  pre { background: #141a22; color: #d7e0ea; padding: 12px; border-radius: 6px; font-size: 12px; line-height: 1.5; max-height: 280px; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 10px 0 0; }
-  .result-box { margin-top: 10px; font-size: 14px; min-height: 22px; }
-  .full { grid-column: 1 / -1; }
-  .foot { margin-top: 16px; font-size: 12px; color: var(--muted); }
+
+  /* AP list: fixed 4-column grid, no flex squeezing */
+  .ap-box { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin-bottom: 12px; }
+  .ap-head, .ap-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 68px 44px 72px;
+    align-items: center;
+    column-gap: 8px;
+    padding: 0 10px;
+  }
+  .ap-head {
+    height: 30px;
+    background: var(--sub);
+    border-bottom: 1px solid var(--line-soft);
+    font-size: var(--fs-xs);
+    color: var(--muted);
+  }
+  .ap-head span:nth-child(2) { text-align: right; }
+  .ap-head span:nth-child(3) { text-align: center; }
+  .ap-head span:nth-child(4) { text-align: right; }
+  .ap-list { height: 160px; overflow-y: auto; }
+  .ap-item {
+    height: 32px;
+    border-bottom: 1px solid var(--line-soft);
+    font-size: var(--fs-sm);
+    cursor: pointer;
+  }
+  .ap-item:last-child { border-bottom: none; }
+  .ap-item:hover { background: var(--accent-soft); }
+  .ap-ssid { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ap-rssi, .ap-ch, .ap-sec { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--muted); }
+  .ap-rssi { text-align: right; }
+  .ap-ch { text-align: center; }
+  .ap-sec { text-align: right; color: var(--ink); }
+  .ap-empty {
+    height: 160px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 0 20px;
+    font-size: var(--fs-xs);
+    color: var(--muted);
+    line-height: 20px;
+  }
+
+  /* Forms */
+  .form-grid { display: grid; grid-template-columns: minmax(0, 1fr) 104px; gap: 0 10px; }
+  .field { min-width: 0; }
+  label.lbl { display: block; font-size: var(--fs-xs); color: var(--muted); margin: 0 0 4px; line-height: 18px; }
+  input[type=text], input[type=password], input[type=number] {
+    width: 100%;
+    height: 34px;
+    font-family: inherit;
+    font-size: var(--fs-sm);
+    padding: 0 10px;
+    margin: 0;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    color: var(--ink);
+    background: #fff;
+  }
+  input:focus { outline: 2px solid #c7d7fe; border-color: var(--accent); outline-offset: 0; }
+  .pass-wrap { margin-top: 10px; }
+  .check-line { display: flex; align-items: center; gap: 6px; height: 30px; font-size: var(--fs-xs); color: var(--muted); cursor: pointer; user-select: none; }
+  .check-line input { margin: 0; }
+
+  /* Diagnostics & logs */
+  .tbl-wrap { max-height: 264px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 12px; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--fs-sm); }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: top; line-height: 20px; }
+  th { position: sticky; top: 0; background: var(--sub); color: var(--muted); font-weight: 500; font-size: var(--fs-xs); z-index: 1; }
+  tbody tr:last-child td { border-bottom: none; }
+  td.c1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  td.c3 { overflow-wrap: break-word; font-variant-numeric: tabular-nums; }
+  .diag-empty {
+    border: 1px dashed var(--line);
+    border-radius: 6px;
+    padding: 14px;
+    margin-bottom: 12px;
+    font-size: var(--fs-xs);
+    color: var(--muted);
+  }
+  .log-lbl { display: flex; justify-content: space-between; align-items: center; font-size: var(--fs-xs); color: var(--muted); margin-bottom: 6px; }
+  pre {
+    background: #161b22;
+    color: #d5dde8;
+    padding: 10px 12px;
+    border-radius: 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: var(--fs-xs);
+    line-height: 1.55;
+    height: 196px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    margin: 0;
+  }
+
+  .foot { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); font-size: var(--fs-xs); color: var(--muted); line-height: 1.7; }
+
+  @media (max-width: 860px) {
+    .grid { grid-template-columns: minmax(0, 1fr); }
+    .desc { min-height: 0; }
+    .hd { padding: 12px 14px; }
+    .card-hd { padding: 10px 14px; }
+    .card-bd { padding: 12px 14px; }
+    .ap-head, .ap-item { grid-template-columns: minmax(0, 1fr) 62px 38px 64px; column-gap: 6px; padding: 0 8px; }
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="hd">
-    <h1>PineaMeter BLE 运维工具（配网与检修）</h1>
+    <div class="hd-title">
+      <h1>PineaMeter BLE 运维工具</h1>
+      <p>蓝牙直连配网与设备检修 · 无需与板子在同一局域网</p>
+    </div>
     <div class="hd-actions">
       <span class="pill" id="connPill">未连接蓝牙</span>
       <button id="btnConnect" type="button">连接蓝牙设备</button>
@@ -77,63 +298,92 @@
   <div class="notice" id="envNotice" hidden></div>
 
   <div class="grid">
-    <div class="card">
-      <h2>设备实时状态</h2>
-      <div class="muted">无需和板子在同一 Wi-Fi，也无需知道板子 IP。蓝牙连接后可直接读取。</div>
-      <dl class="kv">
-        <dt>设备</dt><dd id="stDevice">-</dd>
-        <dt>当前 Wi-Fi</dt><dd id="stSsid">-</dd>
-        <dt>IP 地址</dt><dd id="stIp">-</dd>
-        <dt>电量 / 电压</dt><dd id="stBat">-</dd>
-        <dt>温度</dt><dd id="stTemp">-</dd>
-        <dt>存储 / 内存</dt><dd id="stMem">-</dd>
-        <dt>测量程序</dt><dd id="stApp">-</dd>
-        <dt>运行时长</dt><dd id="stUp">-</dd>
-      </dl>
-      <div class="row">
-        <button id="btnRefresh" type="button" disabled>刷新状态</button>
+    <section class="card">
+      <div class="card-hd">
+        <h2>设备实时状态</h2>
+        <div class="hd-btns">
+          <button id="btnRefresh" class="sec" type="button" disabled>刷新状态</button>
+        </div>
       </div>
-      <div class="result-box" id="statusMsg"></div>
-    </div>
+      <div class="card-bd">
+        <dl class="kv">
+          <dt>设备</dt><dd id="stDevice">-</dd>
+          <dt>当前 Wi-Fi</dt><dd id="stSsid">-</dd>
+          <dt>IP 地址</dt><dd id="stIp">-</dd>
+          <dt>电量 / 电压</dt><dd id="stBat">-</dd>
+          <dt>温度</dt><dd id="stTemp">-</dd>
+          <dt>存储 / 内存</dt><dd id="stMem">-</dd>
+          <dt>测量程序</dt><dd id="stApp">-</dd>
+          <dt>运行时长</dt><dd id="stUp">-</dd>
+        </dl>
+        <div class="card-foot">
+          <div class="result-box" id="statusMsg"></div>
+          <div class="meta-line">蓝牙直连读取，连接后每 15 秒自动刷新</div>
+        </div>
+      </div>
+    </section>
 
-    <div class="card">
-      <h2>Wi-Fi 快速配网</h2>
-      <div class="muted">使用板端官方配网接口，连接失败或超时自动回滚到原 Wi-Fi。蓝牙通道全程保持连接，配错密码也能当场重试。</div>
-      <div class="row" style="margin-top:10px">
-        <button id="btnScan" class="sec" type="button" disabled>扫描附近 Wi-Fi</button>
+    <section class="card">
+      <div class="card-hd">
+        <h2>Wi-Fi 快速配网</h2>
+        <div class="hd-btns">
+          <button id="btnScan" class="sec" type="button" disabled>扫描附近 Wi-Fi</button>
+        </div>
       </div>
-      <div class="ap-list" id="apList" hidden></div>
+      <div class="card-bd">
+        <div class="ap-box">
+          <div class="ap-head"><span>热点名称</span><span>信号</span><span>信道</span><span>加密</span></div>
+          <div class="ap-list" id="apList" hidden></div>
+          <div class="ap-empty" id="apEmpty">点击右上角「扫描附近 Wi-Fi」搜索热点<br>点击列表中的热点即可自动填入名称</div>
+        </div>
 
-      <label for="ssidInput">Wi-Fi 名称（SSID）</label>
-      <input type="text" id="ssidInput" maxlength="32" placeholder="选择上方扫描结果或手动输入" autocomplete="off">
-      <label for="passInput">Wi-Fi 密码（8~63 字节 WPA/WPA2；开放网络留空）</label>
-      <input type="password" id="passInput" placeholder="密码不会保存，也不会显示在日志里" autocomplete="off">
-      <div class="row" style="margin-top:6px">
-        <label style="margin:0;display:flex;align-items:center;gap:6px"><input type="checkbox" id="showPass" style="margin:0"> 临时显示密码核对</label>
-      </div>
-      <label for="wifiTimeout">连接超时时间（秒，5~45）</label>
-      <input type="number" id="wifiTimeout" value="25" min="5" max="45" step="1">
-      <div class="row" style="margin-top:12px">
-        <button id="btnProvision" type="button" disabled>下发 Wi-Fi 配置</button>
-      </div>
-      <div class="result-box" id="wifiMsg"></div>
-    </div>
+        <div class="form-grid">
+          <div class="field">
+            <label class="lbl" for="ssidInput">Wi-Fi 名称（SSID）</label>
+            <input type="text" id="ssidInput" maxlength="32" placeholder="选择上方热点或手动输入" autocomplete="off">
+          </div>
+          <div class="field">
+            <label class="lbl" for="wifiTimeout">超时（5~45 秒）</label>
+            <input type="number" id="wifiTimeout" value="25" min="5" max="45" step="1">
+          </div>
+        </div>
 
-    <div class="card full">
-      <h2>设备检修与诊断</h2>
-      <div class="row">
-        <button id="btnDiag" class="sec" type="button" disabled>运行一键体检</button>
-        <button id="btnLogs" class="sec" type="button" disabled>读取最近日志（已脱敏）</button>
-        <button id="btnReboot" class="danger" type="button" disabled>重启设备</button>
+        <div class="field pass-wrap">
+          <label class="lbl" for="passInput">Wi-Fi 密码（8~63 字节 WPA/WPA2；开放网络留空）</label>
+          <input type="password" id="passInput" placeholder="密码不会保存，也不会写入日志" autocomplete="off">
+        </div>
+        <label class="check-line" for="showPass"><input type="checkbox" id="showPass"> 临时显示密码核对</label>
+
+        <div class="card-foot">
+          <div class="result-box" id="wifiMsg"></div>
+          <div class="actions">
+            <button id="btnProvision" type="button" disabled>下发 Wi-Fi 配置</button>
+            <span class="meta-line" style="min-height:0">连接失败自动回滚原 Wi-Fi</span>
+          </div>
+        </div>
       </div>
-      <div id="diagWrap"></div>
-      <pre id="logBox">（连接蓝牙后，点击上方按钮执行体检或读取日志）</pre>
-    </div>
+    </section>
+
+    <section class="card full">
+      <div class="card-hd">
+        <h2>设备检修与诊断</h2>
+        <div class="hd-btns">
+          <button id="btnDiag" class="sec" type="button" disabled>一键体检</button>
+          <button id="btnLogs" class="sec" type="button" disabled>读取日志（已脱敏）</button>
+          <button id="btnReboot" class="danger" type="button" disabled>重启设备</button>
+        </div>
+      </div>
+      <div class="card-bd">
+        <div id="diagWrap"><div class="diag-empty">连接蓝牙后可运行只读体检（网络、网关、外网连通性、时间同步、电量与系统资源）。</div></div>
+        <div class="log-lbl"><span>日志与操作记录</span><span>自动脱敏 · 不记录 Wi-Fi 密码</span></div>
+        <pre id="logBox">（连接蓝牙后，点击上方按钮执行体检或读取日志）</pre>
+      </div>
+    </section>
   </div>
 
   <div class="foot">
-    使用说明：浏览器需 Chrome / Edge（Windows、macOS、Linux 或安卓手机；iOS Safari 不支持 Web Bluetooth）。<br>
-    板端守护服务为独立轻量进程（pineameter-ble-maint.service），即使测量 App 未启动或异常退出也能通过蓝牙配网与检修。全程不访问相机、麦克风与扬声器。
+    浏览器要求：Chrome / Edge（Windows、macOS、Linux 或安卓手机；iOS Safari 不支持 Web Bluetooth）。<br>
+    板端守护服务 pineameter-ble-maint.service 独立运行，测量 App 未启动或异常退出时也可通过蓝牙配网与检修；全程不访问相机、麦克风与扬声器。
   </div>
 </div>
 
@@ -145,6 +395,9 @@
   const INFO_UUID = '6d50fff1-5a3c-4f8e-9b21-7c2e8a41f001';
   const CMD_UUID = '6d50fff2-5a3c-4f8e-9b21-7c2e8a41f001';
   const EVT_UUID = '6d50fff4-5a3c-4f8e-9b21-7c2e8a41f001';
+
+  const LOG_PLACEHOLDER = '（连接蓝牙后，点击上方按钮执行体检或读取日志）';
+  const DIAG_PLACEHOLDER = '<div class="diag-empty">连接蓝牙后可运行只读体检（网络、网关、外网连通性、时间同步、电量与系统资源）。</div>';
 
   const el = (id) => document.getElementById(id);
   const decoder = new TextDecoder('utf-8');
@@ -167,10 +420,29 @@
 
   function appendLog(text) {
     const box = el('logBox');
-    const cur = box.textContent === '（连接蓝牙后，点击上方按钮执行体检或读取日志）' ? '' : box.textContent;
+    const cur = box.textContent === LOG_PLACEHOLDER ? '' : box.textContent;
     const lines = (cur ? cur + '\n' : '') + text;
     box.textContent = lines.split('\n').slice(-80).join('\n');
     box.scrollTop = box.scrollHeight;
+  }
+
+  function shortSecurity(raw) {
+    const s = String(raw || '').toUpperCase();
+    const wpa3 = s.indexOf('WPA3') >= 0 || s.indexOf('SAE') >= 0;
+    const wpa2 = s.indexOf('WPA2') >= 0 || s.indexOf('RSN') >= 0;
+    if (wpa3 && wpa2) return 'WPA2/WPA3';
+    if (wpa3) return 'WPA3';
+    if (wpa2 && s.indexOf('WPA-PSK') >= 0) return 'WPA/WPA2';
+    if (wpa2) return 'WPA2';
+    if (s.indexOf('WPA') >= 0) return 'WPA';
+    if (s.indexOf('WEP') >= 0) return 'WEP';
+    return '开放';
+  }
+
+  function fmtMb(mb) {
+    const v = Number(mb);
+    if (v >= 1024) return (v / 1024).toFixed(1) + ' GB';
+    return Math.round(v) + ' MB';
   }
 
   function checkEnvironment() {
@@ -208,7 +480,7 @@
     if (env.kind !== 'result') return;
 
     const rec = pending.get(env.id);
-    if (!rec) return; // timed out or duplicate old job
+    if (!rec) return;
 
     rec.parts[env.seq] = env.part;
     rec.total = env.total;
@@ -267,15 +539,21 @@
     el('stDevice').textContent = (st.device || '-') + '（' + (st.model || 'MaixCAM2') + ' / ' + (st.chip || 'AX630C') + '）';
     const net = st.network || {};
     el('stSsid').textContent = (net.ssid || '-') + (net.connected ? '（已连接）' : '（未连接）');
-    const ipText = net.ip ? net.ip : ((net.ips || []).join(', ') || '-');
-    el('stIp').textContent = ipText;
+    el('stIp').textContent = net.ip ? net.ip : ((net.ips || []).join(', ') || '-');
     const p = st.power || {};
-    el('stBat').textContent = p.capacity != null ? (p.capacity + '% · ' + (p.voltage_mv != null ? (p.voltage_mv / 1000).toFixed(2) + 'V' : '-')) : '未检测到电池电量计';
-    el('stTemp').textContent = st.thermal_c != null ? (st.thermal_c + ' °C') : '-';
-    el('stMem').textContent = (st.disk_free_mb != null ? ('剩余 ' + Math.round(st.disk_free_mb) + ' MB') : '-') + ' / ' + (st.mem_available_mb != null ? ('可用 ' + Math.round(st.mem_available_mb) + ' MB') : '-');
+    el('stBat').textContent = p.capacity != null
+      ? (p.capacity + '% · ' + (p.voltage_mv != null ? ((p.voltage_mv / 1000).toFixed(2) + ' V') : '-'))
+      : '未检测到电池电量计';
+    el('stTemp').textContent = st.thermal_c != null ? (st.thermal_c + ' °C') : '-';
+    el('stMem').textContent = (st.disk_free_mb != null ? ('存储剩 ' + fmtMb(st.disk_free_mb)) : '-')
+      + ' · ' + (st.mem_available_mb != null ? ('内存可用 ' + fmtMb(st.mem_available_mb)) : '-');
     const m = st.measurement || {};
-    el('stApp').textContent = m.running ? ('运行中（在场 ' + (m.present_viewers != null ? m.present_viewers : '-') + ' 人）') : '未在运行（桌面首页或已退出）';
-    el('stUp').textContent = st.uptime_s != null ? Math.floor(st.uptime_s / 3600) + ' 小时 ' + Math.floor((st.uptime_s % 3600) / 60) + ' 分' : '-';
+    el('stApp').textContent = m.running
+      ? ('运行中（在场 ' + (m.present_viewers != null ? m.present_viewers : '-') + ' 人）')
+      : '未在运行（桌面首页或已退出）';
+    el('stUp').textContent = st.uptime_s != null
+      ? (Math.floor(st.uptime_s / 3600) + ' 小时 ' + Math.floor((st.uptime_s % 3600) / 60) + ' 分')
+      : '-';
   }
 
   async function refreshStatus(silent) {
@@ -367,26 +645,45 @@
       setMsg('wifiMsg', r.error || '扫描失败', 'lv-fail');
       return;
     }
+    const items = r.aps || [];
     const list = el('apList');
+    const empty = el('apEmpty');
     list.innerHTML = '';
-    (r.aps || []).forEach((ap) => {
-      const div = document.createElement('div');
-      div.className = 'ap-item';
-      const left = document.createElement('span');
-      left.textContent = ap.ssid;
-      const right = document.createElement('span');
-      right.className = 'muted';
-      right.textContent = ap.rssi + ' dBm · ' + (ap.security || 'WPA') + (ap.channel ? (' · 信道 ' + ap.channel) : '');
-      div.appendChild(left);
-      div.appendChild(right);
-      div.addEventListener('click', () => {
+    while (list.children.length) list.children.pop();
+    items.forEach((ap) => {
+      const row = document.createElement('div');
+      row.className = 'ap-item';
+      row.title = (ap.ssid || '') + ' · ' + shortSecurity(ap.security) + ' · 点击填入';
+
+      const cSsid = document.createElement('span');
+      cSsid.className = 'ap-ssid';
+      cSsid.textContent = ap.ssid || '（未命名）';
+
+      const cRssi = document.createElement('span');
+      cRssi.className = 'ap-rssi';
+      cRssi.textContent = String(ap.rssi) + ' dBm';
+
+      const cCh = document.createElement('span');
+      cCh.className = 'ap-ch';
+      cCh.textContent = ap.channel ? String(ap.channel) : '-';
+
+      const cSec = document.createElement('span');
+      cSec.className = 'ap-sec';
+      cSec.textContent = shortSecurity(ap.security);
+
+      row.appendChild(cSsid);
+      row.appendChild(cRssi);
+      row.appendChild(cCh);
+      row.appendChild(cSec);
+      row.addEventListener('click', () => {
         el('ssidInput').value = ap.ssid;
         el('passInput').focus();
       });
-      list.appendChild(div);
+      list.appendChild(row);
     });
-    list.hidden = (r.aps || []).length === 0;
-    setMsg('wifiMsg', '发现 ' + (r.aps || []).length + ' 个热点，点击列表项填入名称', 'lv-ok');
+    list.hidden = items.length === 0;
+    if (empty) empty.hidden = items.length > 0;
+    setMsg('wifiMsg', '发现 ' + items.length + ' 个热点，点击列表项填入名称', 'lv-ok');
   }
 
   async function provisionWifi() {
@@ -404,7 +701,7 @@
     let timeoutS = parseInt(el('wifiTimeout').value || '25', 10);
     if (!(timeoutS >= 5 && timeoutS <= 45)) timeoutS = 25;
 
-    setMsg('wifiMsg', '正在下发配网请求，设备正在连接并等待 DHCP 获取 IP（最长约 ' + timeoutS + ' 秒）…');
+    setMsg('wifiMsg', '正在下发配网请求，等待设备连接并获取 IP（最长约 ' + timeoutS + ' 秒）…');
     const r = await sendCommand({ cmd: 'set_wifi', ssid: ssid, password: password, timeout_s: timeoutS }, Math.max(60000, (timeoutS + 20) * 1000));
     el('passInput').value = '';
     if (r.ok) {
@@ -412,23 +709,23 @@
       appendLog('[' + new Date().toLocaleTimeString() + '] Wi-Fi 配网成功，SSID=' + ssid + ' 新 IP=' + (r.ip || '-'));
       refreshStatus(true);
     } else {
-      setMsg('wifiMsg', '配网未成功：' + (r.error || '未知错误') + '（可立即在上方重新扫描或修改密码重试）', 'lv-fail');
+      setMsg('wifiMsg', '配网未成功：' + (r.error || '未知错误') + '（可重新扫描或修改密码重试）', 'lv-fail');
       appendLog('[' + new Date().toLocaleTimeString() + '] Wi-Fi 配网未成功，SSID=' + ssid + '，原因: ' + (r.error || ''));
       refreshStatus(true);
     }
   }
 
   async function runDiagnostics() {
-    el('diagWrap').innerHTML = '<div class="muted" style="margin-top:8px">正在执行只读体检…</div>';
+    el('diagWrap').innerHTML = '<div class="diag-empty">正在执行只读体检（约 5~10 秒）…</div>';
     const r = await sendCommand({ cmd: 'get_diagnostics' }, 45000);
     const levelLabel = { ok: '通过', warn: '注意', fail: '异常', info: '说明' };
-    let html = '<table><thead><tr><th style="width:150px">检查项</th><th style="width:70px">结论</th><th>详情</th></tr></thead><tbody>';
+    const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+    let html = '<div class="tbl-wrap"><table><colgroup><col style="width:148px"><col style="width:64px"><col></colgroup><thead><tr><th>检查项</th><th>结论</th><th>详情</th></tr></thead><tbody>';
     (r.checks || []).forEach((c) => {
       const lv = c.level || (c.ok ? 'ok' : 'fail');
-      const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
-      html += '<tr><td>' + esc(c.name) + '</td><td class="lv-' + lv + '">' + (levelLabel[lv] || lv) + '</td><td>' + esc(c.detail) + '</td></tr>';
+      html += '<tr><td class="c1" title="' + esc(c.name) + '">' + esc(c.name) + '</td><td class="lv-' + lv + '">' + (levelLabel[lv] || lv) + '</td><td class="c3">' + esc(c.detail) + '</td></tr>';
     });
-    html += '</tbody></table>';
+    html += '</tbody></table></div>';
     el('diagWrap').innerHTML = html;
   }
 

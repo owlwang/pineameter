@@ -116,6 +116,33 @@ def test_scan_wifi_dedup_and_sort(tmp_path):
     assert res["aps"][0]["rssi"] == -40
 
 
+def test_scan_wifi_security_label_not_truncated_brackets(tmp_path):
+    from board.src.ble_maintenance import _security_label
+
+    b, w = make_backend(tmp_path)
+    w.aps = [
+        FakeAP("Mix", -40, "[WPA-PSK-CCMP+TKIP][WPA2-PSK-CCMP+TKIP][WPS][ESS]", 1),
+        FakeAP("Pure2", -50, "[WPA2-PSK-CCMP][WPS][ESS]", 44),
+        FakeAP("Pure2OnlyEss", -55, "[WPA2-PSK-CCMP][ESS]", 36),
+        FakeAP("Wpa3", -60, "[WPA3-SAE-CCMP][ESS]", 149),
+        FakeAP("Open", -65, "[ESS]", 11),
+        FakeAP("Wpa3Transition", -66, "[WPA2-PSK-CCMP][WPA3-SAE-CCMP][ESS]", 149),
+    ]
+    res = b.scan_wifi()
+    labels = {a["ssid"]: a["security"] for a in res["aps"]}
+    assert labels == {
+        "Mix": "WPA/WPA2",
+        "Pure2": "WPA2",
+        "Pure2OnlyEss": "WPA2",
+        "Wpa3": "WPA3",
+        "Open": "开放",
+        "Wpa3Transition": "WPA2/WPA3",
+    }
+    for a in res["aps"]:
+        assert "[" not in a["security"] and "]" not in a["security"]
+    assert _security_label("WPA2") == "WPA2"
+
+
 def test_set_wifi_validation_and_official_connect(tmp_path):
     b, w = make_backend(tmp_path)
     # Invalid short password rejected without calling wifi.connect
@@ -160,6 +187,78 @@ def test_logs_redact_wifi_psk_and_tokens(tmp_path):
     assert "SuperSecretPass123" not in res["text"]
     assert "sk-abcdefgh123456" not in res["text"]
     assert "abc.def.ghi" not in res["text"]
+
+
+def test_logs_include_ble_journal_redacted_and_filter_bridge_ips(tmp_path):
+    def runner(args, **kw):
+        class R:
+            returncode = 0
+        if args and args[0] == "journalctl":
+            R.stdout = "Dec 31 python3: [ble-maint] set_wifi failed psk=\"SuperSecretPass123\"\n"
+        else:
+            R.stdout = (
+                "2: wlan0 inet 192.168.1.50/24 brd 192.168.1.255 scope global wlan0\n"
+                "3: docker0 inet 172.17.0.1/16 scope global docker0\n"
+                "4: br-abc123 inet 172.18.0.1/16 scope global br-abc123\n"
+            )
+        return R()
+
+    b, _ = make_backend(tmp_path, runner=runner)
+    assert b._local_ipv4_list() == ["192.168.1.50"]
+    logs = b.get_logs()
+    assert "BLE 运维服务近期日志" in logs["text"]
+    assert "SuperSecretPass123" not in logs["text"]
+
+
+def test_clock_check_does_not_claim_https_verified(tmp_path):
+    b, _ = make_backend(tmp_path)
+    res = b.get_diagnostics()
+    clock_row = next(c for c in res["checks"] if c["name"] == "系统时间")
+    assert "本地时钟" in clock_row["detail"]
+    assert "HTTPS 时间有效" not in clock_row["detail"]
+
+
+def test_service_set_wifi_journal_log_never_leaks_password(tmp_path, capsys):
+    from board.src.ble_maintenance import BleMaintenanceService
+
+    class LeakyBackend:
+        def set_wifi(self, req):
+            return {"ok": False, "error": f"connect failed for pass {req.get('password')}"}
+
+        def execute(self, req):
+            return {"ok": True}
+
+        def compact_status_text(self):
+            return "ok"
+
+    svc = BleMaintenanceService(
+        LeakyBackend(),
+        local_name="PM-Test",
+        schedule_fn=lambda d, fn: None,
+        reboot_runner=lambda: None,
+    )
+    svc._emit_envelopes = lambda *a, **k: None
+    # Run worker body synchronously by invoking captured thread target
+    created = []
+
+    class SyncThread:
+        def __init__(self, target=None, **kw):
+            self._target = target
+            created.append(self)
+
+        def start(self):
+            self._target()
+
+    import board.src.ble_maintenance as mod
+    orig_thread = mod.threading.Thread
+    mod.threading.Thread = SyncThread
+    try:
+        svc._on_write(json.dumps({"id": "j1", "cmd": "set_wifi", "ssid": "HomeWifi", "password": "SuperSecretPass123"}).encode(), {})
+    finally:
+        mod.threading.Thread = orig_thread
+    out = capsys.readouterr().out
+    assert "cmd=set_wifi" in out and "ssid=HomeWifi" in out and "pass_len=18" in out
+    assert "SuperSecretPass123" not in out
 
 
 def test_diagnostics_returns_checks(tmp_path):

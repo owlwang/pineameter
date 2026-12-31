@@ -140,6 +140,26 @@ def _err_to_int(rc: Any) -> int:
                 return -1 if rc else 0
 
 
+def _security_label(raw: str) -> str:
+    """Map wpa_supplicant flag string (e.g. '[WPA2-PSK-CCMP][WPS][ESS]') to a short label."""
+    s = (raw or "").upper()
+    has_wpa3 = "WPA3" in s or "SAE" in s
+    has_wpa2 = "WPA2" in s or "RSN" in s
+    if has_wpa3 and has_wpa2:
+        return "WPA2/WPA3"
+    if has_wpa3:
+        return "WPA3"
+    if has_wpa2 and "WPA-PSK" in s:
+        return "WPA/WPA2"
+    if has_wpa2:
+        return "WPA2"
+    if "WPA" in s:
+        return "WPA"
+    if "WEP" in s:
+        return "WEP"
+    return "开放"
+
+
 def _read_text(path: Path, max_chars: int = 4096) -> str:
     try:
         return path.read_text(encoding="utf-8", errors="replace")[:max_chars]
@@ -205,6 +225,8 @@ class MaintenanceBackend:
                 for line in str(r.stdout).splitlines():
                     parts = line.split()
                     if len(parts) >= 4 and parts[2] == "inet":
+                        if parts[1].startswith(("docker", "br-", "veth", "virbr")):
+                            continue
                         ip = parts[3].split("/")[0]
                         if ip not in out:
                             out.append(ip)
@@ -350,7 +372,7 @@ class MaintenanceBackend:
                     continue
                 prev = best.get(ssid)
                 if prev is None or rssi > prev["rssi"]:
-                    best[ssid] = {"ssid": ssid, "rssi": rssi, "security": sec[:24], "channel": ch}
+                    best[ssid] = {"ssid": ssid, "rssi": rssi, "security": _security_label(sec), "channel": ch}
             items = sorted(best.values(), key=lambda x: x["rssi"], reverse=True)[:20]
             return {"ok": True, "count": len(items), "aps": items}
         except Exception as exc:
@@ -454,6 +476,19 @@ class MaintenanceBackend:
         if tail:
             parts.append("=== last_run.log 尾部 ===\n" + tail[-3500:])
 
+        journal_tail = ""
+        try:
+            jr = self._run(
+                ["journalctl", "-u", "pineameter-ble-maint.service", "-n", "40", "--no-pager", "--output=short-precise"],
+                capture_output=True, text=True, timeout=5,
+            )
+            if getattr(jr, "returncode", 1) == 0 and str(jr.stdout or "").strip():
+                journal_tail = str(jr.stdout).strip()[-2500:]
+        except Exception:
+            journal_tail = ""
+        if journal_tail:
+            parts.append("=== BLE 运维服务近期日志 ===\n" + journal_tail)
+
         body = "\n\n".join(parts) if parts else "（暂无本地运行日志）"
         body = redact_sensitive(body, [wifi_psk])
         return {"ok": True, "text": body[:5500], "redacted": True}
@@ -493,14 +528,14 @@ class MaintenanceBackend:
         # 3. Model cloud endpoint TCP 443 (no API key, connect-only)
         try:
             ok_cloud = bool(self._tcp_check("api.modelbest.cn", 443, 4.0))
-            add("模型服务网络", "ok" if ok_cloud else "fail", "api.modelbest.cn:443 TCP " + ("可达" if ok_cloud else "不可达（检查外网/防火墙/时间证书）"))
+            add("模型服务网络", "ok" if ok_cloud else "fail", "api.modelbest.cn:443 TCP " + ("可达" if ok_cloud else "不可达（请检查 Wi-Fi 与外网连接）"))
         except Exception:
             add("模型服务网络", "warn", "网络检查异常")
 
         # 4. System clock sanity
         tm = time.localtime()
         clock_ok = 2026 <= tm.tm_year <= 2035
-        add("系统时间", "ok" if clock_ok else "fail", time.strftime("%Y-%m-%d %H:%M:%S", tm) + ("（HTTPS 时间有效）" if clock_ok else "（时间异常，HTTPS 证书校验可能失败）"))
+        add("系统时间", "ok" if clock_ok else "fail", time.strftime("%Y-%m-%d %H:%M:%S", tm) + ("（本地时钟年份正常）" if clock_ok else "（本地时钟年份异常，证书校验可能失败）"))
 
         # 5. Disk free
         try:
@@ -660,6 +695,16 @@ class BleMaintenanceService:
                 out = {**base_resp, **res, "id": job_id, "cmd": cmd}
                 self._emit_envelopes(job_id, "result", out)
                 self._refresh_info_cache()
+                if cmd != "get_status":
+                    extra_secret = str(req.get("password") or "") if cmd == "set_wifi" else ""
+                    extra_arg = [extra_secret] if extra_secret else []
+                    detail_raw = str(res.get("ip") or res.get("error") or res.get("message") or "")[:100]
+                    detail_safe = redact_sensitive(detail_raw, extra_arg)
+                    ssid_note = ""
+                    if cmd == "set_wifi":
+                        pass_bytes = len(str(req.get("password") or "").encode("utf-8"))
+                        ssid_note = f" ssid={redact_sensitive(str(req.get('ssid') or '')[:32], extra_arg)} pass_len={pass_bytes}"
+                    print(f"[ble-maint] job={job_id} cmd={cmd}{ssid_note} ok={bool(res.get('ok'))} info={detail_safe}", flush=True)
             except Exception as exc:
                 safe_msg = redact_sensitive(f"{type(exc).__name__}: {str(exc)[:100]}")
                 self._emit_envelopes(job_id, "result", {**base_resp, "ok": False, "error": safe_msg})
