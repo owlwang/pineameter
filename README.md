@@ -237,7 +237,7 @@ python3 scripts/board_tool.py check-package
 python3 scripts/board_tool.py install   # 需在本人交互式终端输入确认；首次安装，同名目录已存在会拒绝覆盖
 ```
 
-安装后在板子首页点「收视洞察」图标即可独立运行。设备忙（`busy` 标记存在）时工具会拒绝操作；覆盖升级前请先备份旧目录。
+安装后在板子首页点「收视洞察」图标即可独立运行。设备忙（`busy` 标记存在）时工具会拒绝操作；覆盖升级前请先备份旧目录。已安装图标的覆盖升级步骤、原生点图标链路验收、`launcher_daemon` 多实例叠加避坑以及 `ai_isp` 与 NPU 切片实测注意事项见 **[docs/BOARD_APP_OPS.md](docs/BOARD_APP_OPS.md)**。
 
 - **本地参数覆盖**：复制或新建 `configs/settings.local.json`（已 gitignore），通过 `board.src.config.load_settings(override_path=...)` 深度合并覆盖默认配置，例如调整 `audio.silence_rms_threshold` 静音线或 `sampling` 间隔。板端持久配置文件路径为 `/root/tv_ratings/settings.json`。
 
@@ -391,6 +391,7 @@ tests/                 # 216 项离线单元与集成测试（无需硬件）
 - **[docs/CLOUD_SYNC_MVP.md](docs/CLOUD_SYNC_MVP.md)**：面向千级并发的中心服务架构与背压/一致性语义、压测方法与实测数据、管理 API 一览、真机接入与生产部署建议。
 - **[docs/CENTER_ANALYTICS.md](docs/CENTER_ANALYTICS.md)**：Center 收视份额/时段热力/画像大屏、CSV 导出、可打印汇报页与 Mock 模拟模式说明。
 - **[docs/NCM_DIRECT.md](docs/NCM_DIRECT.md)**：无路由器/无 Wi-Fi 场景下用 Type-C USB 网卡直连板子，配合 SSH 本地转发安全访问板端后台（板端 Web 默认只绑 `127.0.0.1` 也不受影响）。
+- **[docs/BOARD_APP_OPS.md](docs/BOARD_APP_OPS.md)**：首页图标 App 覆盖升级与备份回滚、原生 `launcher_daemon` 启动链路验收与多 daemon 避坑、板端 Web 回环访问前提，以及 `ai_isp` 生效条件、NPU 切片锁定、断电基线恢复与跨启动滞回说明。
 
 ## 已知边界与说明
 
