@@ -48,7 +48,7 @@
 |---|---|
 | **硬件参与，模型贡献明确** | • 硬件：松果 CAM（内置 NPU）常驻运行姿态、人脸、表情、单目深度与本地成员特征比对模型，脱离电脑也能独立采集。<br>• 模型贡献可量化：`MiniCPM-V` 复核标签直接参与融合判定；离线同输入回放示例窗口中，姿势明确占比从 `0%` 提升到 `63.37%`，表情明确占比从 `27.23%` 提升到 `71.78%`（回放对比口径，非全环境固定准确率）；另做过 10 对真机拼图 `1B` 与 `35B-A3B` 的小样本延迟/明确率对比。 |
 | **场景具体，结果可验证** | • 场景：家庭客厅看电视——传统调研靠人按键容易漏记，Kinect＋电脑方案贵且重，普通观众只想知道「家里人在看哪个台、有没有认真看」。<br>• 结果可核对：正在收看频道、在场人数、面向屏幕（严格 `tv` 口径，区分 `tv_estimated`）、姿势、表情、观看距离六类数据按秒写入 SQLite（`viewer_seconds` 等表），支持导出 CSV / JSON；频道切换需连续 2 次命中确认，防止瞬时误切。 |
-| **过程可查，材料可复现** | • 仓库内含板端源码、上位机、中心服务、测试、提示词模板、示例配置、实拍截图与架构流程图；`python3 -m pytest -q` 可离线跑通 **216 项测试**（不需要板子与外网）。<br>• 打包（`scripts/build_bundle.py`）、云同步模拟（`scripts/simulate_sync.py`）、真机注册与验证脚本（`cloud_onboard.py` / `verify_cloud_sync.py`）和运行文档齐全；模型调用写入审计表 `model_calls_audit`，调参动作带中文理由与日志。 |
+| **过程可查，材料可复现** | • 仓库内含板端源码、上位机、中心服务、测试、提示词模板、示例配置、实拍截图与架构流程图；`python3 -m pytest -q` 可离线跑通 **258 项测试**（不需要板子与外网）。<br>• 打包（`scripts/build_bundle.py`）、云同步模拟（`scripts/simulate_sync.py`）、真机注册与验证脚本（`cloud_onboard.py` / `verify_cloud_sync.py`）和运行文档齐全；模型调用写入审计表 `model_calls_audit`，调参动作带中文理由与日志。 |
 | **共同要求：模型输出参与后续行动或结果判断** | • 结果判断：`MiniCPM-V-4.7-1B`（及可选 `35B-A3B`）输出的姿势/视线/表情标签直接进入 `fusion.py` 融合与最终秒级指标。<br>• 后续行动：`MiniCPM5-2B` 的调参决策在安全护栏内实际改写本地几何采样间隔（2~15s）、VLM 复核间隔（3~30s）、首次驻留门槛（实时生效），以及暗光画质增强 `ai_isp` 档位（off/auto/on，启动定档，运行中调整持久化保存到下次启动生效）；工具问答通过 `agent_tools.py` 实际执行查询指标、切档位、导出报告等操作，决策直接落到执行动作上。 |
 
 ### 正式评审四个维度与本项目实现对应
@@ -56,7 +56,7 @@
 | 官方评审维度 | 本项目对应的实现与证据 |
 |---|---|
 | **模型相关性** | • 视觉语义理解交给 `MiniCPM-V-4.7-1B`（日常主力，`model_fast`）与 `MiniCPM-V-4.7-35B-A3B`（精细复核/难例兜底，`model_quality`），补足本地 NPU 小模型对侧脸、复杂表情与视线朝向判断不准的问题。<br>• 决策与执行交给 `MiniCPM5-2B`（`agent.model_fast`）：承担主动测量大脑（动态调频）与工具调用问答/报告生成，模型输出直接决定采集节奏或触发工具执行。<br>• 端侧 NPU 小模型负责低延迟骨架/人脸/深度几何打底，与 MiniCPM 语义理解和大脑决策分层配合。 |
-| **案例成熟度与质量** | • 已上松果真板连续运行：板载 2.4 寸触控客户端、局域网 Web 与上位机 Web 后台三端可用，包含成员录入（特征只存本地 0600）、卷尺距离标定、CSV/JSON 导出与贡献度回放。<br>• 工程细节完整：声场判活静音门控（盒子不发声，静音时暂停识台）、频道切换防抖、VLM 驻留门控、失败熔断降级回本地规则、断网本地续采。<br>• 多设备云同步已完成松果真机联调：配对注册、心跳、gzip 批量上传，断网 22 秒恢复后用同一 `batch_id` 补传且服务端无重复批次（64 批 / 23,300 条记录对齐，`verify_cloud_sync.py` 校验 PASS）；中心服务支持几千台设备并发上报（单写者分组提交、有界线程池背压、过载 503+Retry-After、设备暂停/密钥轮换、配置热下发），并做过 3000/5000 台模拟设备并发压测对账。<br>• 默认安全策略：Web 默认仅绑 `127.0.0.1`，非回环绑定强制 ≥16 字符访问令牌；216 项离线测试通过。 |
+| **案例成熟度与质量** | • 已上松果真板连续运行：板载 2.4 寸触控客户端、局域网 Web 与上位机 Web 后台三端可用，包含成员录入（特征只存本地 0600）、卷尺距离标定、CSV/JSON 导出与贡献度回放。<br>• 工程细节完整：声场判活静音门控（盒子不发声，静音时暂停识台）、频道切换防抖、VLM 驻留门控、失败熔断降级回本地规则、断网本地续采。<br>• 多设备云同步已完成松果真机联调：配对注册、心跳、gzip 批量上传，断网 22 秒恢复后用同一 `batch_id` 补传且服务端无重复批次（64 批 / 23,300 条记录对齐，`verify_cloud_sync.py` 校验 PASS）；中心服务支持几千台设备并发上报（单写者分组提交、有界线程池背压、过载 503+Retry-After、设备暂停/密钥轮换、配置热下发），并做过 3000/5000 台模拟设备并发压测对账。<br>• 默认安全策略：Web 默认仅绑 `127.0.0.1`，非回环绑定强制 ≥16 字符访问令牌；258 项离线测试通过。 |
 | **传播价值** | • 选题贴近家庭日常：一句话能讲清「把每户好几千的 Kinect＋电脑方案压成约 ¥500 级松果盒子，还能自动听出电视在播哪个台、看有没有人在看」。<br>• 投递材料齐全：配套制作了带配音与片尾实机联调段的演示视频、产品汇报 PPT/PDF 与独立图文《用户手册》（作为投稿/群投稿附件提交），仓库内提供实拍截图与数据流图。<br>• 复现与素材干净：离线测试无需硬件即可运行；仓库内不存放真实密钥，演示图片中的人脸已做像素马赛克脱敏。 |
 | **案例创新性** | • 主动测量大脑：让 `MiniCPM5` 根据近期观众与现场统计动态调整采集频率，把「固定节拍采样」升级为「模型按现场变化主动决定采样节奏」，并用 Python 护栏限定边界。<br>• 视听与语义按秒融合：本地骨架/深度/身份比对、MiniCPM 视觉语义、第三方音频指纹频道与声场判活在同一秒桶融合，严格区分「在场」与「面向屏幕看」（`tv` 与 `tv_estimated` 分开统计）。<br>• 隐私优先的多户入户架构：端侧本地自治、断网可测；成员人脸特征与人脸库不出板，云同步只上传结构化秒级指标，支持断网本地持久化批次重试。 |
 
@@ -104,6 +104,33 @@ AI ISP 关闭时人脸检出率（置信度≥0.35）仅 **12.5%**、人体姿�
 ![弱光真人 AI ISP 开关 A/B 对比（人脸已打码）](docs/assets/dark_ai_isp_person_ab.jpg)
 
 *图：左为 AI ISP 关闭、右为开启（同一弱光场景、画面亮度均值 140 vs 137）；真实帧上检测到的人脸区域已做像素马赛克。仓库中不含未打码原图。*
+
+**机位倾斜监测与距离补偿（IMU，可选功能，默认关闭）**
+
+松果派板载六轴 IMU（ST LSM6DSOW，官方驱动 `maix.ext_dev.imu`）。本功能利用加速度计重力向量计算设备俯仰/横滚姿态（不用陀螺仪积分，避免长时间零漂；自动丢弃传感器初始化阶段的全零样本），提供两项能力：
+
+- **默认关闭，Web 后台开关**：`settings.example.json` 中 `imu.enabled` 默认为 `false`；未开启时不启动后台线程、不打开 IMU（真板实测启动时 `imu_state.enabled=false` 且采样数 `samples=0`）。开启入口在 Web 后台「成员录入」页底部的「机位倾斜监测与距离补偿」卡片（「开启 IMU 监测」「重设水平基准」按钮），也可通过接口 `POST /api/control` 下发 `{"action":"set_imu","enabled":true}` 或 `{"action":"set_imu","reset_baseline":true}`。该开关为运行期开关，每次启动默认仍为关闭。
+- **设备被碰歪自动发现**：开启时以当前机位采集约 3 秒平均重力向量作为水平基准；之后重力向量与基准的总偏角 `≥ tilt_warn_deg`（默认 8°）持续 `hold_s`（默认 3 秒）判定为机位偏移，`imu_state.tilted=true`、偏移计数 `shift_count` 加一并写入事件日志，Web 后台提示「机位已偏移告警」；偏角回落到阈值一半以内并持续保持后自动解除告警（带滞回，不反复刷屏）。
+- **俯仰倾角补偿测距**：开启且基准建立后，距离估计会把相机当前俯仰角相对基准的变化折算成针孔射线深度逆旋转（`raw_distance_m` 保留模型原始输出不变，`distance_m` 输出补偿后再经幂律标定的距离）。补偿仅在 `|Δpitch| ≤ 30°` 且倍率夹在 `[0.6, 1.6]` 内生效，避免异常角度放大误差；机位正常时补偿量接近零。补偿只能修正轻微碰斜，不能替代稳固安装与卷尺标定。
+
+**电池电量监测、停电/插头松脱检测与低电量断电保护**
+
+松果派板载 CW2015 锂电池电量计（支持锂电池充放电管理与断电后电池续航供电）。真板实测确认 CW2015 的 `status` 字段因内核未绑定电池参数恒报 `Discharging`（即使正在充电也一样），不能用来判断外电是否连接；同时实测拔插 Type-C 发现 `dwc3` 的 `link_state` 在外电插回后可能仍停留在 `Suspend`。因此实现采用**电池电压阶跃/漂移与链路状态相结合**的保守判据（`board/src/power_monitor.py`）：
+
+- **断电/插头松脱切换电池检测**：外电断开时电池电压从充电器浮充电压（实测约 `4.229V`）跌落到电池带载电压（实测约 `4.159V`），实现以电压下跌跳变（默认 ≥45mV）或持续走低（8 秒内 ≥40mV）快速确认切到电池供电；插回电源时电压瞬间回弹（实测 +71mV）立即确认恢复外电，即使 `link_state` 仍处于 `Suspend` 也不会误判回电池。状态 `power_state`（电量%、电压、`power_source` 为 `mains`/`battery`/`unknown`、置信度、`link_state`、`power_loss_count`、`battery_warning`、`protect_triggered`）在 `/api/state`、`live_state.json` 和 Web 后台系统信息列表实时展示。
+- **停电期间数据保护**：确认切到电池供电的瞬间记录事件、计数 `power_loss_count`，并立即在主循环触发一次缓冲收视数据落盘，缩短意外掉电时的数据丢失窗口。只要电池还有电，测量不中断、正常靠电池续航。
+- **低电量保护（防过放与防文件损坏）**：只有在**明确确认正在电池供电且置信度高**、且电量 `≤ shutdown_soc`（默认 8%，可配）**持续 `hold_s`（默认 20 秒）**时才触发一次保护（锁存不重复触发；市电恢复或阈值回升即重置计时）：先走应用完整正常退出流程（保存剩余数据和 summary、关闭相机/音频/存储、逐字节还原 `/boot/configs` 配置），全部还原完成后才执行 `systemctl poweroff` 安全关机保护电池。插电状态下无论电量多低都绝不会触发保护；若想低电量只优雅退出 App 不关机，可把 `power.poweroff_after_exit` 设为 `false`。
+- **配置**：`configs/settings.example.json` 的 `power` 节（`enabled` 默认 true、`warn_soc` 默认 20、`shutdown_soc` 默认 8、`hold_s` 默认 20、`poll_interval_s` 默认 2、`poweroff_after_exit` 默认 true）。
+
+**BLE 5.4 + Web Bluetooth 现场运维工具（商业入户场景配网与检修）**
+
+面向批量入户部署后「现场设备还没连网、Wi-Fi 密码填错、IP 变动找不到设备、不便接网线或 USB 线」的常见运维场景，本仓库提供了一套完整的蓝牙现场运维工具：维护人员用手机或笔记本上的 Chrome / Edge 打开网页，点「连接蓝牙设备」即可通过 Web Bluetooth 直接给设备配 Wi-Fi、看实时状态、做一键体检、拉取脱敏日志和授权重启——**不需要知道板子 IP，也不需要和板子在同一个 Wi-Fi 下**。
+
+- **独立守护进程**：板端以独立的 `pineameter-ble-maint.service`（systemd 服务）运行，不依赖测量 App 是否启动；不访问相机、麦克风、扬声器、显示器或 NPU，不改 `.ini` 与 `/boot/configs`。板端无需安装 `python-dbus` 等第三方包，仓库用纯 Python 标准库直接实现 D-Bus 协议栈对接 BlueZ GATT 与 LE 广播。
+- **配网安全**：直接调用板端官方 `maix.network.wifi.Wifi.connect()`，连接失败或超时由官方接口自动回滚原 Wi-Fi 配置；整个配网过程走蓝牙通道，即使新密码填错 Wi-Fi 断开，维护人员与板子之间的蓝牙仍保持连接，可当场修改重试。密码零回显、不写日志，日志与异常均做脱敏处理。
+- **部署与管理**：离线打包 `python3 scripts/build_ble_service.py`；Mac 端安装/启停/卸载 `python3 scripts/ble_service_tool.py install --host <board-ip>`（另有 `status`/`start`/`stop`/`restart`/`uninstall` 子命令）。
+- **网页入口**：本地上位机启动后访问 `http://localhost:8890/ble-maintenance`（`host_control.py` 已托管 `scripts/ble_maintenance.html`），或执行 `python3 -m http.server 8899 --directory scripts` 后访问 `http://localhost:8899/ble_maintenance.html`。需使用 Chrome / Edge 并通过 `https` 或 `localhost` 等安全上下文打开。
+- **安全边界说明**：为现场免配对快速连接，当前 GATT 未强制开启 BLE 配对绑定加密，射频范围内设备理论上可连接发起指令，建议生产环境平时停用、检修工单期间按需开启（详见文档威胁边界一节）。完整协议、指令表、安装步骤与真板射频验证记录见 **[docs/BLE_MAINTENANCE.md](docs/BLE_MAINTENANCE.md)**。
 
 ### 2. 上位机：实时监控与现场操作（`scripts/host_control.py`）
 
@@ -185,7 +212,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 
-# 2. 运行离线测试（不需要硬件、不访问外网；当前 216 项）
+# 2. 运行离线测试（不需要硬件、不访问外网；当前 258 项）
 python3 -m pytest -q
 
 # 3. 构建板端三文件安装包（main.py + app.yaml + icon.png -> dist/board_app）
@@ -359,7 +386,7 @@ configs/               # 示例配置（settings.example.json 等）与提示词
 docs/                  # 快速上手、云同步文档与 README 配图
 scripts/               # 打包、安装、上位机 Web 后台、评估回放、云同步与压测工具
 server/                # 中心服务（center_server.py、analytics.py、mock_mode.py 等，仅依赖 Python 标准库）
-tests/                 # 216 项离线单元与集成测试（无需硬件）
+tests/                 # 258 项离线单元与集成测试（无需硬件）
 ```
 
 三部分与目录对应：**松果派固件** = `board/`（打包后上板）＋ `configs/`；**上位机** = `scripts/host_control.py`（及 `scripts/panel_registry.py` 等脚本）；**数据大屏** = `server/`（中心服务与全局大屏 `/analytics`、画像 `/households`）。
@@ -384,6 +411,8 @@ tests/                 # 216 项离线单元与集成测试（无需硬件）
 | `scripts/cloud_onboard.py` / `scripts/verify_cloud_sync.py` | 真机云同步注册写配置 / 联调验证 |
 | `scripts/load_test_sync.py` | 千级设备并发压测（注册/心跳/批次/重放）与三方一致性对账 |
 | `scripts/ncm_discover.py` | USB Type-C NCM/RNDIS 直连发现板子 IP 并给出 SSH 本地隧道命令（只读探测、不扫局域网） |
+| `scripts/build_ble_service.py` | 离线打包独立单文件 BLE 运维守护程序 `ble_maintaind.py`（纯标准库 D-Bus/BlueZ 实现，含密钥扫描） |
+| `scripts/ble_service_tool.py` | Mac 端安装/启停/查看/卸载板端 BLE 运维 systemd 服务（`pineameter-ble-maint.service`，独立于测量 App）；配套 Web Bluetooth 运维网页 `scripts/ble_maintenance.html` |
 
 ## 文档
 
@@ -391,6 +420,7 @@ tests/                 # 216 项离线单元与集成测试（无需硬件）
 - **[docs/CLOUD_SYNC_MVP.md](docs/CLOUD_SYNC_MVP.md)**：面向千级并发的中心服务架构与背压/一致性语义、压测方法与实测数据、管理 API 一览、真机接入与生产部署建议。
 - **[docs/CENTER_ANALYTICS.md](docs/CENTER_ANALYTICS.md)**：Center 收视份额/时段热力/画像大屏、CSV 导出、可打印汇报页与 Mock 模拟模式说明。
 - **[docs/NCM_DIRECT.md](docs/NCM_DIRECT.md)**：无路由器/无 Wi-Fi 场景下用 Type-C USB 网卡直连板子，配合 SSH 本地转发安全访问板端后台（板端 Web 默认只绑 `127.0.0.1` 也不受影响）。
+- **[docs/BLE_MAINTENANCE.md](docs/BLE_MAINTENANCE.md)**：BLE 5.4 + Web Bluetooth 现场运维工具——蓝牙快速配 Wi-Fi（自动回滚、密码零回显）、一键体检与脱敏日志、独立守护服务安装与威胁边界说明。
 - **[docs/BOARD_APP_OPS.md](docs/BOARD_APP_OPS.md)**：首页图标 App 覆盖升级与备份回滚、原生 `launcher_daemon` 启动链路验收与多 daemon 避坑、板端 Web 回环访问前提，以及 `ai_isp` 生效条件、NPU 切片锁定、断电基线恢复与跨启动滞回说明。
 
 ## 已知边界与说明

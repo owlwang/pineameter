@@ -110,6 +110,7 @@ class LocalEnricher:
         self._pending_enroll: dict[str, Any] | None = None
         self.enroll_status: dict[str, Any] = {"state": "idle", "detail": "尚未录入"}
         self.last_center_raw_m: float | None = None
+        self.tilt_depth_adjuster = None  # optional callable(raw_d, cx, cy, fw, fh) -> adjusted depth m
         self._load_calib()
 
     def _load_calib(self) -> None:
@@ -407,7 +408,16 @@ class LocalEnricher:
             if depth_t is not None:
                 try:
                     raw_d = float(self._dm.get_distance(depth_t, cx, cy, fw, fh, fit_arg))
-                    cal_d = apply_power_calib(raw_d, self.cal_a, self.cal_b)
+                    eff_d = raw_d
+                    adj = getattr(self, "tilt_depth_adjuster", None)
+                    if adj is not None:
+                        try:
+                            cand = float(adj(raw_d, cx, cy, fw, fh))
+                            if math.isfinite(cand) and cand > 0:
+                                eff_d = cand
+                        except Exception:
+                            eff_d = raw_d
+                    cal_d = apply_power_calib(eff_d, self.cal_a, self.cal_b)
                 except Exception:
                     raw_d, cal_d = None, None
             known = vid_label.get(vid)

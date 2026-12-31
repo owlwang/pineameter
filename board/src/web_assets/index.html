@@ -751,6 +751,18 @@
             <div class="muted small" style="margin-top:8px" id="calStatusText">当前使用模型默认距离输出（未做人工标定）</div>
           </div>
         </div>
+
+        <div class="card">
+          <div class="card-bd">
+            <div class="step-hd">机位倾斜监测与距离补偿（可选，默认关闭）</div>
+            <div class="muted small" style="margin-bottom:10px">利用板载六轴 IMU 监测设备是否被碰歪，并对轻微俯仰偏移做距离补偿。请在机位摆好后开启（开启时会以当前机位为基准），或随时重设基准。</div>
+            <div class="form-inline">
+              <button id="btnImuToggle" type="button">开启 IMU 监测</button>
+              <button id="btnImuBase" class="sm" type="button">重设水平基准</button>
+            </div>
+            <div class="muted small" style="margin-top:8px" id="imuStatusText">IMU 功能默认关闭，开启后在此处显示实时倾角与告警状态。</div>
+          </div>
+        </div>
       </div>
     </div>
   </section>
@@ -1342,6 +1354,7 @@ function updateOpProgressUi() {
 
 // ---------------- MiniCPM5 supervisor panel & ablation panel ----------------
 let lastSupEnabled = true;
+let lastImuEnabled = false;
 let lastSupListSig = '';
 let lastAblSig = '';
 let lastAblationData = null;
@@ -1787,9 +1800,19 @@ function renderState(d) {
   const s = d.system || {};
   const kv = el('sysKv');
   if (kv) {
+    const pw = d.power_state || {};
+    const im = d.imu_state || {};
+    const pwTxt = pw.battery_percent != null
+      ? (pw.battery_percent + '% · ' + (pw.power_source === 'battery' ? '电池供电' : (pw.power_source === 'mains' ? '外接供电' : '供电状态未知')) + (pw.battery_warning ? '（电量偏低）' : '') + ' · ' + (pw.voltage_v != null ? pw.voltage_v + 'V' : '-'))
+      : '未检测到电池电量计';
+    const imTxt = im.enabled
+      ? (im.baseline_ready ? ('已开启 · 俯仰 ' + (im.pitch_deg != null ? im.pitch_deg : '-') + '° 横滚 ' + (im.roll_deg != null ? im.roll_deg : '-') + '° · ' + (im.tilted ? '机位已偏移告警' : '正常（倾角补偿已生效）')) : '开启中（读取 IMU 预热与建立基准…）')
+      : '未开启（默认关闭）';
     kv.innerHTML = '<dt>会话 ID</dt><dd class="mono">' + esc(d.session_id) + '</dd>' +
       '<dt>相机 / 屏幕</dt><dd>' + esc(s.camera_wh ? s.camera_wh.join('×') : '-') + ' / ' + esc(s.screen_wh ? s.screen_wh.join('×') : '-') + '</dd>' +
-      '<dt>读帧数</dt><dd class="mono">' + esc(s.frames_read || 0) + '</dd>';
+      '<dt>读帧数</dt><dd class="mono">' + esc(s.frames_read || 0) + '</dd>' +
+      '<dt>电池 / 供电</dt><dd>' + esc(pwTxt) + '</dd>' +
+      '<dt>IMU 机位倾角</dt><dd>' + esc(imTxt) + '</dd>';
   }
 
   const en = d.enrichment || {};
@@ -1839,6 +1862,15 @@ function renderState(d) {
   }
 
   setTxt('vlmRaw', vlmStateState.last_raw || '（尚未收到 MiniCPM-V 返回）');
+  const im2 = d.imu_state || {};
+  lastImuEnabled = !!im2.enabled;
+  const btnIm = el('btnImuToggle');
+  if (btnIm) btnIm.textContent = lastImuEnabled ? '关闭 IMU 监测' : '开启 IMU 监测';
+  setTxt('imuStatusText', lastImuEnabled
+    ? (im2.baseline_ready
+      ? ('实时俯仰 ' + im2.pitch_deg + '° / 横滚 ' + im2.roll_deg + '°；相对基准变化：俯仰 ' + (im2.delta_pitch_deg >= 0 ? '+' : '') + im2.delta_pitch_deg + '°、横滚 ' + (im2.delta_roll_deg >= 0 ? '+' : '') + im2.delta_roll_deg + '°（总偏角 ' + im2.tilt_from_base_deg + '°）。' + (im2.tilted ? '警告：设备已被碰歪偏移！' : '机位稳定，倾角补偿已生效。'))
+      : ('IMU 已开启，正在建立机位基准（' + (im2.samples || 0) + ' 个样本）…' + (im2.error ? ' ' + im2.error : '')))
+    : 'IMU 功能默认关闭。开启后会持续检测机位偏移并在后台给出距离补偿。');
   setTxt('agentBusy', d.agent && d.agent.busy ? 'MiniCPM 正在调用工具…' : '');
   if (d.agent && d.agent.last_answer) setTxt('agentAns', d.agent.last_answer);
   renderSupervisor(d);
@@ -2157,6 +2189,25 @@ async function postEnh(body) {
     return null;
   }
 }
+
+el('btnImuToggle').addEventListener('click', () => {
+  const next = !lastImuEnabled;
+  postEnh({action: 'set_imu', enabled: next, reset_baseline: true}).then(r => {
+    if (!r) return;
+    if (r.ok === false) { toast(r.error || '切换失败', 'err'); return; }
+    toast(next ? '已开启 IMU 监测，正在以当前机位建立基准' : '已关闭 IMU 监测与倾角补偿');
+    refreshState();
+  });
+});
+el('btnImuBase').addEventListener('click', () => {
+  if (!lastImuEnabled) { toast('请先开启 IMU 监测，再重设水平基准', 'warn'); return; }
+  postEnh({action: 'set_imu', enabled: true, reset_baseline: true}).then(r => {
+    if (!r) return;
+    if (r.ok === false) { toast(r.error || '重设失败', 'err'); return; }
+    toast('已重新采集当前机位作为水平基准');
+    refreshState();
+  });
+});
 
 function startEnroll(label) {
   if (!label || !label.trim()) { setTxt('enrollErrText', '请先输入或选择成员名字'); return; }

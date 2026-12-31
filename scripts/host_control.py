@@ -936,6 +936,9 @@ class HostHandler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             html = (ROOT / "board" / "src" / "web_assets" / "index.html").read_bytes()
             self._send(200, html, "text/html; charset=utf-8")
+        elif path in ("/ble-maintenance", "/ble-maintenance.html"):
+            html = (ROOT / "scripts" / "ble_maintenance.html").read_bytes()
+            self._send(200, html, "text/html; charset=utf-8")
         elif path.startswith("/api/") and not self._auth_ok():
             self._deny()
         elif path == "/api/host/status":

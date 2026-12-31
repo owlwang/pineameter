@@ -734,6 +734,36 @@ class RuntimeEngine:
         self._ai_isp_auto_suggested: bool | None = None
         self._ai_isp_auto_last_path = self.data_dir / "ai_isp_auto_last.json"
 
+        # Optional IMU tilt monitoring (default OFF) and battery/power monitoring
+        from .imu_monitor import ImuMonitor
+        from .power_monitor import PowerMonitor
+
+        imu_cfg = dict(settings.get("imu") or {})
+        self.imu_enabled_cfg = bool(imu_cfg.get("enabled", False))
+        self.imu_monitor = ImuMonitor(
+            enabled=False,
+            tilt_warn_deg=float(imu_cfg.get("tilt_warn_deg", 8.0)),
+            hold_s=float(imu_cfg.get("hold_s", 3.0)),
+            hfov_deg=float(settings.get("camera", {}).get("hfov_deg", 87.0)),
+            on_event=self._on_imu_monitor_event,
+        )
+        try:
+            self.enricher.tilt_depth_adjuster = self.imu_monitor.adjust_depth
+        except Exception:
+            pass
+
+        pwr_cfg = dict(settings.get("power") or {})
+        self.power_monitor = PowerMonitor(
+            enabled=bool(pwr_cfg.get("enabled", True)),
+            warn_soc=float(pwr_cfg.get("warn_soc", 20.0)),
+            shutdown_soc=float(pwr_cfg.get("shutdown_soc", 8.0)),
+            hold_s=float(pwr_cfg.get("hold_s", 20.0)),
+            poll_interval_s=float(pwr_cfg.get("poll_interval_s", 2.0)),
+            poweroff_after_exit=bool(pwr_cfg.get("poweroff_after_exit", True)),
+            on_event=self._on_power_monitor_event,
+        )
+        self._power_flush_requested = False
+        self._request_poweroff_after_exit = False
         self._ablation_running = False
         self._ablation_result: dict[str, Any] | None = None
         self.tool_ctx = self._make_tool_context()
@@ -1097,6 +1127,28 @@ class RuntimeEngine:
             self.note = sw["note"]
         return {**res_num, **sw}
 
+
+    # ---------------- IMU / Power monitor hooks ----------------
+
+    def _on_imu_monitor_event(self, ev: dict) -> None:
+        # Never acquire self.lock or monitor locks here (called from monitor thread)
+        try:
+            self._log_event(str(ev.get("text") or ev.get("type") or ""))
+        except Exception:
+            pass
+
+    def _on_power_monitor_event(self, ev: dict) -> None:
+        # Only set plain flags and append event log; main thread / finally do actual IO and poweroff
+        try:
+            self._log_event(str(ev.get("text") or ev.get("type") or ""))
+            if ev.get("flush_data"):
+                self._power_flush_requested = True
+            if ev.get("type") == "low_battery_protect":
+                self.exit_reason = "low_battery_protect"
+                self._request_poweroff_after_exit = bool(ev.get("poweroff_after_exit", True))
+                self.stop_event.set()
+        except Exception:
+            pass
 
     # ---------------- Dark-mode AI ISP pipeline switching (main-loop owned) ----------------
 
@@ -2026,6 +2078,8 @@ class RuntimeEngine:
         return [out_map[k] for k in sorted(out_map.keys())]
 
     def _dashboard_payload(self) -> dict:
+        imu_snap = self.imu_monitor.snapshot()
+        power_snap = self.power_monitor.snapshot()
         with self.lock:
             live = self._tool_live_status()
             live["viewers"] = self._live_viewers_locked()
@@ -2062,6 +2116,8 @@ class RuntimeEngine:
                     "busy": self.agent_busy,
                     "last_answer": self.last_agent_answer,
                 },
+                "imu_state": imu_snap,
+                "power_state": power_snap,
             }
 
     def _control_web(self, body: dict) -> dict:
@@ -2069,10 +2125,19 @@ class RuntimeEngine:
         allowed = {
             "toggle_pause", "pause", "resume", "ask", "export", "quit", "set_profile", "highlight",
             "set_dwell", "enroll_face", "list_faces", "remove_face", "clear_faces", "calibrate_distance",
-            "set_supervisor", "run_ablation", "set_ai_isp",
+            "set_supervisor", "run_ablation", "set_ai_isp", "set_imu",
         }
         if action not in allowed:
             return {"ok": False, "error": f"不支持的操作: {action}"}
+        if action == "set_imu":
+            cur_on = bool(self.imu_monitor.snapshot().get("enabled"))
+            en = bool(body.get("enabled")) if body.get("enabled") is not None else cur_on
+            reset_base = bool(body.get("reset_baseline", en))
+            self.imu_monitor.set_enabled(en)
+            if en and reset_base:
+                self.imu_monitor.recalibrate_baseline()
+            self._log_event(f"IMU 机位倾斜监测与倾角补偿已{'开启' if en else '关闭'}（后台开关，默认关闭）")
+            return {"ok": True, "enabled": en, "imu_state": self.imu_monitor.snapshot()}
         if action == "set_profile":
             from .agent_tools import execute_tool
             prof = str(body.get("profile") or "")
@@ -2231,6 +2296,8 @@ class RuntimeEngine:
     def _state_payload(self) -> dict:
         import math
 
+        imu_snap = self.imu_monitor.snapshot()
+        power_snap = self.power_monitor.snapshot()
         with self.lock:
             viewers = self._live_viewers_locked()
             sysst = self._read_sys_stats()
@@ -2265,6 +2332,8 @@ class RuntimeEngine:
                     "ai_isp": self.ai_isp_mode,
                 },
                 "ai_isp_state": self.ai_isp_state_dict(),
+                "imu_state": imu_snap,
+                "power_state": power_snap,
                 "supervisor": {**self.agent_supervisor.snapshot(), "manual_override_left_s": max(0, int(round(self._manual_override_until_mono - time.monotonic())))},
                 "ablation": {"running": self._ablation_running, "result": self._ablation_result},
                 "viewers": [
@@ -2417,6 +2486,10 @@ class RuntimeEngine:
                 else:
                     self.ai_isp_active = bool(self._ai_isp_startup_target)
                 self._ai_isp_last_switch_mono = time.monotonic()
+
+                if self.imu_enabled_cfg:
+                    self.imu_monitor.set_enabled(True)
+                self.power_monitor.start()
 
                 self.audio.open()
                 audio_opened = True
@@ -2715,8 +2788,11 @@ class RuntimeEngine:
                     self._drain_vlm_done()
                     self._maybe_schedule_vlm(now_wall_ms)
 
-                    # 5) Periodic commit + snapshot
-                    if (now_mono - last_commit_mono) >= max(1.0, min(self.batch_commit_s, 5.0)):
+                    # 5) Periodic commit + snapshot (flush immediately on external power loss)
+                    power_flush = bool(self._power_flush_requested)
+                    if power_flush:
+                        self._power_flush_requested = False
+                    if power_flush or (now_mono - last_commit_mono) >= max(1.0, min(self.batch_commit_s, 5.0)):
                         last_commit_mono = now_mono
                         try:
                             self._persist_rows(self.fusion.collect_rows(up_to_ts_exclusive=ts_now + 1)[-200:])
@@ -2784,6 +2860,10 @@ class RuntimeEngine:
             finally:
                 self.stop_event.set()
                 self._main_loop_running = False
+                with contextlib.suppress(Exception):
+                    self.imu_monitor.close()
+                with contextlib.suppress(Exception):
+                    self.power_monitor.close()
                 # Join audio capture thread first so no recorder reads happen during close
                 if self.audio_thread is not None:
                     self.audio_thread.join(timeout=2.0)
@@ -2817,6 +2897,13 @@ class RuntimeEngine:
 
                         self._ai_isp_file_ctrl.restore_baseline()
                         refresh_sys_config_cache()
+                # Power protection poweroff ONLY after clean exit restore has completed
+                if getattr(self, "_request_poweroff_after_exit", False):
+                    with contextlib.suppress(Exception):
+                        import subprocess as _sp
+
+                        self._log_event("数据与系统配置已保护还原，执行安全关机保护电池")
+                        _sp.Popen(["systemctl", "poweroff"], stdout=_sp.DEVNULL, stderr=_sp.DEVNULL, start_new_session=True)
 
     def _finalize_and_get_summary(self) -> dict:
         self._flush_event_log()

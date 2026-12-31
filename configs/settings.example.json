@@ -156,5 +156,19 @@
     "face_compare_th": 0.85,
     "distance_near_threshold_m": 1.2,
     "note_zh": "全部使用板端本机预置模型：人脸特征仅写入板端 data_dir/local_faces.bin（0600）不上传；深度用 YOLO26Depth 原生米数输出。"
+  },
+  "imu": {
+    "enabled": false,
+    "tilt_warn_deg": 8.0,
+    "hold_s": 3.0,
+    "hfov_deg": 87.0
+  },
+  "power": {
+    "enabled": true,
+    "warn_soc": 20.0,
+    "shutdown_soc": 8.0,
+    "hold_s": 20.0,
+    "poll_interval_s": 2.0,
+    "poweroff_after_exit": true
   }
 }

@@ -45,6 +45,10 @@ MODULE_ORDER = [
     "contact_sheet",
     "screen_ui",
     "cloud_sync",
+    "ble_gatt",
+    "power_monitor",
+    "imu_monitor",
+    "ble_maintenance",
     "app_main",
 ]
 
