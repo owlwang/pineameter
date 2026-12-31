@@ -1224,7 +1224,7 @@ function toggleReplayPlayback() {
 async function loadReplaySessions(autoFirst) {
   try {
     setTxt('rpStatusTxt', '正在读取本机历史会话列表…');
-    const r = await jfetch('/api/replay?mode=sessions', 'GET', null, 12000);
+    const r = await jfetch('/api/replay?mode=sessions', 'GET', undefined, 12000);
     const list = (r.sessions || []).filter(s => (s.seconds || 0) > 0 || (s.rows || 0) > 0);
     rpState.sessions = list;
     const sel = el('rpSessionSel');
@@ -1260,7 +1260,7 @@ async function loadReplaySessionData(sid) {
   rpState.sid = sid;
   try {
     setTxt('rpStatusTxt', '正在从本机 SQLite 加载会话 ' + sid + ' …');
-    const r = await jfetch('/api/replay?mode=data&session_id=' + encodeURIComponent(sid) + '&limit=3600', 'GET', null, 20000);
+    const r = await jfetch('/api/replay?mode=data&session_id=' + encodeURIComponent(sid) + '&limit=3600', 'GET', undefined, 20000);
     rpState.rows = r.seconds || [];
     rpState.info = r.session || {};
     rpState.idx = 0; rpState.carry = 0;
