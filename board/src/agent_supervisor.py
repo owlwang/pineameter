@@ -471,7 +471,7 @@ class AgentSupervisor:
                 "reason_zh": parsed["reason_zh"],
                 "guard_notes": plan["guard_notes"],
                 "tool_name": plan["tool_name"],
-                "tool_result": tool_result if not isinstance(tool_result, Mapping) else {k: tool_result.get(k) for k in ("ok", "profile", "sample_interval_s", "vlm_interval_s", "dwell_before_vlm_s", "ai_isp", "ai_isp_active", "ai_isp_pending", "restart_ms", "highlight_ad_index", "error") if k in tool_result},
+                "tool_result": tool_result if not isinstance(tool_result, Mapping) else {k: tool_result.get(k) for k in ("ok", "profile", "sample_interval_s", "vlm_interval_s", "dwell_before_vlm_s", "ai_isp", "ai_isp_active", "ai_isp_pending", "restart_ms", "deferred_to_next_start", "next_start_ai_isp_on", "highlight_ad_index", "error") if k in tool_result},
                 "executed_action": executed_action,
                 "confidence": parsed["confidence"],
             }

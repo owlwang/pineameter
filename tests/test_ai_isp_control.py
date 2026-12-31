@@ -441,3 +441,11 @@ def test_no_inplace_npu_reopen_method_exists():
     assert not hasattr(MaixVisionFront, "reopen_with_aiisp"), "dangerous in-process NPU reopen method must stay removed"
     assert not hasattr(RuntimeEngine, "_reopen_pipeline_for_isp"), "engine must not have in-place pipeline reload helper"
     assert hasattr(MaixVisionFront, "precheck_light_for_startup")
+
+
+def test_ai_isp_tool_description_matches_startup_only_behavior():
+    from board.src.agent_tools import tool_by_name
+
+    desc = tool_by_name("tune_sampling")["function"]["description"]
+    assert "下次启动" in desc and "启动时一次定档" in desc
+    assert "重启相机数秒" not in desc

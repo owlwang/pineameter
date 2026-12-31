@@ -124,7 +124,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "tune_sampling",
-            "description": "精细调整测量参数：本地几何间隔 2~15s、云端 MiniCPM-V 复核间隔 3~30s、首次驻留确认 0~30s、暗光 AI 画质增强 ai_isp（off 关闭 / auto 按亮度自动 / on 开启 NPU 降噪）。至少给一个字段；VLM 间隔不小于本地间隔；ai_isp 切换需重启相机数秒，不要频繁切换。",
+            "description": "精细调整测量参数：本地几何间隔 2~15s、云端 MiniCPM-V 复核间隔 3~30s、首次驻留确认 0~30s、暗光 AI 画质增强 ai_isp（off 关闭 / auto 启动时按曝光自动判弱光 / on 开启 NPU 降噪）。至少给一个字段；VLM 间隔不小于本地间隔；ai_isp 启动时一次定档，运行中修改仅保存到下次启动生效，不在运行中重开相机或切换 NPU 切片。",
             "parameters": {
                 "type": "object",
                 "properties": {
