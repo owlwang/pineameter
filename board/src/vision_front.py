@@ -410,7 +410,7 @@ def set_ini_bool_key(text: str, key: str, value: int | bool) -> str:
 def refresh_sys_config_cache() -> None:
     """Reload shared C++ sys_conf_ini from /boot/configs after direct file edits.
 
-    MaixPy camera open (bAiispEnable) and NPU model loader (_vnpu vs _npu) both read
+    MaixPy camera/AI ISP pipeline and NPU model loader (_vnpu vs _npu) read
     get_sys_config_kv(..., from_cache=True) in C++. Calling from_cache=False triggers
     create_sys_conf_load() into the global static sys_conf_ini for the whole process.
     Pure no-op on hosts without maix.
@@ -423,11 +423,37 @@ def refresh_sys_config_cache() -> None:
         pass
 
 
-class AiIspFileController:
-    """Atomic editor for sensor bAiIspEnable + MaixPy npu.ai_isp config, with exact baseline restore.
+def sync_official_sys_ai_isp(enabled: bool) -> bool:
+    """Use official MaixPy app.set_sys_config_kv to update both disk and shared C++ config cache.
 
-    Pure stdlib (no maix imports). Captures baseline bytes before first modification so repeated
-    ON/OFF switches never accumulate edits, and restore_baseline() returns byte-identical files.
+    Verified present on board (used by official benchmark/night-vision apps even though app.pyi omits it).
+    Falls back to from_cache=False disk reload if binding is unavailable. No-op off board.
+    """
+    try:
+        from maix import app as maix_app  # type: ignore
+
+        fn = getattr(maix_app, "set_sys_config_kv", None)
+        if callable(fn):
+            fn("npu", "ai_isp", "1" if enabled else "0")
+            return True
+    except Exception:
+        pass
+    refresh_sys_config_cache()
+    return False
+
+
+class AiIspFileController:
+    """Atomic editor for official MaixPy `npu.ai_isp` config, with exact baseline byte restore.
+
+    By default (ini_paths=None) ONLY /boot/configs maix_npu_ai_isp is managed; sensor .ini files under
+    /opt/etc are never touched. Board matrix test (2026-12-31, 1280x720, clean OFF->ON->OFF):
+      - ini=0, cfg=1 -> get_aiisp_workmode()=True, temporal noise std 3.21 -> 0.94 (-71%)
+      - ini=1, cfg=0 -> get_aiisp_workmode()=False (sensor ini alone does NOT enable AI ISP)
+      - resolution 640x480 did NOT enable AI ISP scene, whereas production default 1280x720 does.
+    Explicit ini_paths may still be passed for legacy experiments; restore_baseline() always restores
+    captured baseline bytes byte-identically.
+
+    Pure stdlib on import (maix only touched inside sync helpers when boot_configs_path is real /boot/configs).
     """
 
     DEFAULT_INI_PATHS = (
@@ -441,7 +467,8 @@ class AiIspFileController:
         boot_configs_path: str | Path | None = "/boot/configs",
         backup_dir: str | Path | None = None,
     ):
-        self.ini_paths = [Path(p) for p in (self.DEFAULT_INI_PATHS if ini_paths is None else ini_paths)]
+        # Default: do NOT touch sensor .ini files (proven unnecessary on board at 1280x720).
+        self.ini_paths = [Path(p) for p in ([] if ini_paths is None else ini_paths)]
         self.boot_configs_path = Path(boot_configs_path) if boot_configs_path is not None else None
         self.backup_dir = Path(backup_dir) if backup_dir is not None else None
         self._baseline: dict[str, bytes] = {}
@@ -497,6 +524,11 @@ class AiIspFileController:
             if p.read_bytes() != data:
                 self._atomic_write(p, data)
                 changed.append(sp)
+        # Sync official setter + shared C++ cache only on real device system path (never in tmp unit tests)
+        if self.boot_configs_path == Path("/boot/configs"):
+            sync_official_sys_ai_isp(on_flag)
+        else:
+            refresh_sys_config_cache()
         return {"enabled": on_flag, "changed_files": changed}
 
     def restore_baseline(self) -> dict[str, Any]:
@@ -506,6 +538,9 @@ class AiIspFileController:
             if p.is_file() and p.read_bytes() != data:
                 self._atomic_write(p, data)
                 restored.append(sp)
+        if self.boot_configs_path == Path("/boot/configs"):
+            # Re-read exact restored baseline file into shared C++ cache (do not assume 0/1 literal)
+            refresh_sys_config_cache()
         return {"restored_files": restored}
 
 
@@ -597,6 +632,57 @@ class MaixVisionFront:
         self.box_norm_by_vid: dict = {}
         self.aiisp_running = False
 
+    def precheck_light_for_startup(self, n_frames: int = 12) -> dict[str, Any]:
+        """Startup-only pure camera exposure/luma precheck BEFORE any NPU model is loaded.
+
+        Opens a temporary camera stream (no NPU models), reads exposure_us median and coarse luma,
+        closes it cleanly. This lets `ai_isp=auto` choose official maix_npu_ai_isp once per process
+        before first model load (VNPU slicing is process-global; never switched mid-run).
+        """
+        import gc
+        import statistics
+
+        cam = None
+        try:
+            from maix import camera, image  # type: ignore
+
+            cam = camera.Camera(int(self.width), int(self.height), image.Format.FMT_RGB888)
+            for _ in range(3):
+                item = cam.read()
+                del item
+            exps: list[float] = []
+            luma_vals: list[float] = []
+            for _ in range(max(4, int(n_frames))):
+                im = cam.read()
+                raw = im.to_bytes()
+                del im
+                try:
+                    v = float(cam.exposure(-1))
+                    if 100.0 <= v <= 500000.0:
+                        exps.append(v)
+                except Exception:
+                    pass
+                if raw:
+                    # Coarse brightness sample (every 12th byte starting at G channel offset 1)
+                    sample = raw[1::12]
+                    if sample:
+                        luma_vals.append(float(sum(sample)) / len(sample))
+            exps.sort()
+            exp_med = float(statistics.median(exps)) if exps else None
+            luma_m = (sum(luma_vals) / len(luma_vals)) if luma_vals else None
+            return {"exp_us": exp_med, "luma": luma_m}
+        except Exception as exc:
+            return {"exp_us": None, "luma": None, "error": f"{type(exc).__name__}"}
+        finally:
+            if cam is not None:
+                try:
+                    cam.close()
+                except Exception:
+                    pass
+            del cam
+            gc.collect()
+            time.sleep(0.35)
+
     def is_aiisp_running(self) -> bool:
         if self.cam is None or not hasattr(self.cam, "get_aiisp_workmode"):
             return False
@@ -616,68 +702,6 @@ class MaixVisionFront:
         except Exception:
             pass
         return None
-
-    def reopen_with_aiisp(
-        self,
-        aiisp_on: bool,
-        file_ctrl: AiIspFileController,
-        load_emotion: bool = True,
-        enricher: Any = None,
-    ) -> dict[str, Any]:
-        """Close camera+NPU, write AI ISP configs, reopen camera and reload all NPU models.
-
-        Must be called from the thread that owns vision (main measurement loop), never concurrently
-        with read_frame_copy()/detect_scene(). Keeps self.tracker so V1..Vn track IDs survive.
-        """
-        import gc
-
-        t0 = time.monotonic()
-        # 1) Write ISP + model NPU-slice selection BEFORE opening camera and loading models
-        file_ctrl.apply_enabled(bool(aiisp_on))
-        refresh_sys_config_cache()
-
-        # 2) Close camera and drop NPU models so slice switch takes effect cleanly
-        self.close()
-        self.npu_errors.clear()
-        gc.collect()
-        time.sleep(0.5)
-
-        # 3) Reopen camera and let ISP stream/AE warm up with real blocking reads
-        self.open()
-        for _ in range(18):
-            try:
-                item = self.cam.read() if self.cam is not None else None
-                del item
-            except Exception:
-                pass
-            time.sleep(0.04)
-        time.sleep(0.4)
-
-        # 4) Reload local NPU models (loader reads npu.ai_isp to pick _vnpu vs _npu .axmodel)
-        self.open_local_npu(load_emotion=load_emotion)
-
-        # 5) Reload enrichment models (face recognizer + monocular depth) on matching NPU slice
-        enricher_ok = None
-        if enricher is not None and hasattr(enricher, "reload_models"):
-            try:
-                er = enricher.reload_models()
-                enricher_ok = bool(er.get("available", er.get("ok", False))) if isinstance(er, dict) else True
-            except Exception as exc:
-                enricher_ok = False
-                self.npu_errors.append(f"enricher_reload:{type(exc).__name__}")
-
-        # Re-read after model loading as well (several more seconds of streaming have elapsed)
-        self.aiisp_running = self.is_aiisp_running()
-
-        dt_ms = int((time.monotonic() - t0) * 1000)
-        return {
-            "target_on": bool(aiisp_on),
-            "aiisp_running": bool(self.aiisp_running),
-            "npu_ready": bool(self.npu_ready),
-            "npu_errors": list(self.npu_errors),
-            "enricher_ok": enricher_ok,
-            "restart_ms": dt_ms,
-        }
 
     def open(self) -> None:
         from maix import camera, image  # type: ignore

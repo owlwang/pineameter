@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import threading
 import time
 from pathlib import Path
@@ -261,79 +262,61 @@ def test_engine_default_auto_and_manual_tune_does_not_flip_profile(tmp_path):
     eng, paths, orig = _make_engine(tmp_path)
     assert eng.ai_isp_mode == "auto" and eng.ai_isp_active is False
     eng.enricher = _FakeEnricher()
-    eng.ai_isp_cooldown_s = 0.0
 
-    # ai_isp-only tune keeps profile normal and switches pipeline synchronously (loop not running)
+    # Runtime tune of ai_isp records next-start mode and NEVER touches running pipeline / NPU models
     r = eng._tool_tune_sampling({"ai_isp": "on"}, source="supervisor")
-    assert r["ok"] and r["ai_isp"] == "on" and r["ai_isp_active"] is True and r["changed"] is True
-    assert eng.profile == "normal"
-    assert "bAiIspEnable = 1" in paths[0].read_text() and "maix_npu_ai_isp=1" in paths[2].read_text()
-    assert eng.enricher.reloads == 1
+    assert r["ok"] and r["deferred_to_next_start"] is True and r["changed"] is False
+    assert r["ai_isp"] == "on" and r["ai_isp_active"] is False and eng.ai_isp_active is False
+    assert eng.ai_isp_mode == "on"
+    assert eng.profile == "normal"  # no profile flip on ai_isp-only tune
+    assert eng.enricher.reloads == 0  # NEVER reload models mid-run!
+    # Config file on disk unchanged during run (baseline untouched until exit restore)
+    assert paths[2].read_text() == orig[2].decode()
+    assert "bAiIspEnable = 0" in paths[0].read_text()
+    # Persisted override written for next process start
+    ov_file = eng.data_dir / "ai_isp_mode_override.json"
+    assert ov_file.is_file()
+    assert json.loads(ov_file.read_text(encoding="utf-8"))["mode"] == "on"
 
-    # Same target again -> no restart
-    r_same = eng._tool_tune_sampling({"ai_isp": "on"}, source="supervisor")
-    assert r_same["ok"] and r_same["changed"] is False and eng.enricher.reloads == 1
+    # A fresh engine instance in the same data_dir picks up the saved mode on init
+    eng2 = _make_engine(tmp_path)[0]
+    assert eng2.ai_isp_mode == "on"
 
-    # Switch off restores clean files
+    # Switch off override also deferred & saved; invalid mode rejected
     r_off = eng._tool_tune_sampling({"ai_isp": "off"}, source="supervisor")
-    assert r_off["ok"] and r_off["ai_isp_active"] is False and eng.enricher.reloads == 2
-    assert "bAiIspEnable = 0" in paths[0].read_text() and "maix_npu_ai_isp=0" in paths[2].read_text()
-
-    # Cooldown enforced by engine request guard
-    eng.ai_isp_cooldown_s = 300.0
-    r_cd = eng.request_ai_isp(True, reason="too soon")
-    assert r_cd["ok"] is False and "冷却" in r_cd["error"]
-
-    # set_ai_isp web control routes through validated tool
-    eng.ai_isp_cooldown_s = 0.0
-    r_web = eng._control_web({"action": "set_ai_isp", "mode": "on"})
-    assert r_web["ok"] and eng.ai_isp_active is True
-
+    assert r_off["ok"] and r_off["ai_isp"] == "off" and r_off["deferred_to_next_start"] is True
+    assert eng.enricher.reloads == 0
+    bad = eng._control_web({"action": "set_ai_isp", "mode": "turbo"})
+    assert not bad["ok"]
 
 def test_engine_main_loop_queued_switch_and_rollback(tmp_path):
     eng, paths, orig = _make_engine(tmp_path)
-    eng.ai_isp_cooldown_s = 0.0
     eng.enricher = _FakeEnricher()
 
-    # Simulate running main loop: request from worker thread, serviced on main thread
-    eng._main_loop_running = True
-    box = {}
+    # Red-line guard: replacing vision.open / close with raising stubs must NOT be called by runtime request
+    def _boom(*a, **k):
+        raise AssertionError("runtime AI ISP must NEVER reopen camera mid-run")
 
+    eng.vision.open = _boom
+    eng.vision.close = _boom
+    eng._main_loop_running = True
+
+    box = {}
     def worker():
         box["r"] = eng.request_ai_isp(True, reason="worker thread", source="supervisor")
 
-    t = threading.Thread(target=worker)
-    t.start()
-    deadline = time.time() + 2.0
-    while eng._ai_isp_pending_req is None and time.time() < deadline:
-        time.sleep(0.01)
-    assert eng._ai_isp_pending_req is not None
+    wt = threading.Thread(target=worker)
+    wt.start()
+    wt.join(timeout=2.0)
+    assert not wt.is_alive(), "runtime request_ai_isp must return promptly without main-loop blocking"
+    assert box["r"]["ok"] and box["r"]["deferred_to_next_start"] is True
+    assert box["r"]["ai_isp_active"] is False and eng.ai_isp_active is False
+    assert eng.enricher.reloads == 0
+
+    # Main loop service tick also must not touch camera/model (no-op or service only non-switching queue)
     eng._service_ai_isp_requests()
-    t.join(timeout=2.0)
-    assert box["r"]["ok"] and box["r"]["ai_isp_active"] is True and eng.ai_isp_active is True
-
-    # Inject one-shot failure on next camera open -> must roll back cleanly to prev_active (False)
-    orig_open = eng.vision.open
-    fails_left = {"n": 1}
-
-    def flaky_open():
-        if fails_left["n"] > 0:
-            fails_left["n"] -= 1
-            raise RuntimeError("simulated one-shot camera init failure")
-        orig_open()
-
-    prev_before_fail = eng.ai_isp_active
-    eng.vision.open = flaky_open
-    r_fail = eng._do_ai_isp_switch(not prev_before_fail, reason="will fail once")
-    assert r_fail["ok"] is False and "已回滚" in r_fail["error"]
-    assert eng.ai_isp_active == prev_before_fail and eng.vision.closed is False
-
-    # Clean synchronous off works again after restoring open
-    eng.vision.open = orig_open
-    eng.ai_isp_cooldown_s = 0.0
-    r_ok = eng._do_ai_isp_switch(False, reason="recover")
-    assert r_ok["ok"] and r_ok["ai_isp_active"] is False
-
+    eng._service_ai_isp_auto(1000.0)
+    assert eng.ai_isp_active is False
 
 class _ExpVisionAdapter(FakeVisionAdapter):
     def __init__(self):
@@ -344,7 +327,6 @@ class _ExpVisionAdapter(FakeVisionAdapter):
 
     def open(self):
         super().open()
-        # Real camera applies config files when opened; fake adapter reads the ctrl marker
         self.aisp = self._next_aisp
         self.isp_states.append(self.aisp)
 
@@ -356,26 +338,33 @@ class _ExpVisionAdapter(FakeVisionAdapter):
 
 
 def test_auto_mode_uses_exposure_primary_not_ae_brightened_luma(tmp_path):
-    eng, paths, orig = _make_engine(tmp_path, auto_hold_s=10.0, cooldown_s=120.0)
+    # Part A: startup auto precheck uses exposure primary over AE-brightened luma (before any model load)
+    eng, paths, orig = _make_engine(tmp_path, mode="auto", auto_hold_s=10.0, cooldown_s=120.0)
+
+    class _PreVision:
+        def __init__(self, exp_us, luma):
+            self._exp, self._luma = exp_us, luma
+        def precheck_light_for_startup(self, n_frames=12):
+            return {"exp_us": self._exp, "luma": self._luma}
+
+    eng.vision = _PreVision(60000.0, 200.0)  # 60ms exposure (weak light) even though luma is bright 200
+    eng._prepare_ai_isp_for_startup()
+    assert eng._ai_isp_startup_target is True and eng.ai_isp_mode == "auto"
+    assert "maix_npu_ai_isp=1" in paths[2].read_text()
+    eng._ai_isp_file_ctrl.restore_baseline()
+
+    eng.vision = _PreVision(10000.0, 120.0)  # 10ms exposure (bright light)
+    eng._prepare_ai_isp_for_startup()
+    assert eng._ai_isp_startup_target is False
+    assert "maix_npu_ai_isp=0" in paths[2].read_text()
+
+    # Part B: runtime _service_ai_isp_auto updates EMA & suggestion only, NEVER switches active state
     v = _ExpVisionAdapter()
     v._next_aisp = False
     eng.vision = v
     eng.enricher = _FakeEnricher()
-    eng._ai_isp_last_switch_mono = -1e9
-
-    # Monkeypatch generic reopen to use ctrl target for fake camera
-    ctrl = eng._ai_isp_file_ctrl
-    orig_apply = ctrl.apply_enabled
-
-    def apply_and_mark(enabled):
-        v._next_aisp = bool(enabled)
-        return orig_apply(enabled)
-
-    ctrl.apply_enabled = apply_and_mark  # type: ignore[method-assign]
-
-    # Dim room: exposure 60ms; even though fake frame bytes are bright (AE boosted to luma 200!), auto must turn ON
+    eng.ai_isp_active = False
     import numpy as np
-
     bright_bytes = np.full((640 * 480 * 3,), 200, dtype=np.uint8).tobytes()
 
     class _BrightFakeFrame:
@@ -386,38 +375,13 @@ def test_auto_mode_uses_exposure_primary_not_ae_brightened_luma(tmp_path):
     v.exp_us = 60000.0
     eng.latest_frame = _BrightFakeFrame()
     t = 1000.0
-    # Hold dark condition for ~10s (still under auto_hold_s=10 boundary on first tick accumulation)
-    for _ in range(5):
-        eng._service_ai_isp_auto(t)
-        t += 2.0
-    assert eng.ai_isp_active is False  # not held long enough yet
-
-    for _ in range(4):
-        eng._service_ai_isp_auto(t)
-        t += 2.0
-    assert eng.ai_isp_active is True, "sustained 60ms exposure should trigger auto AI ISP ON despite bright AE luma"
-    assert v.aisp is True
-
-    # Hysteresis middle band (28ms, between 22ms off and 35ms on) for a long time -> must NOT switch off
-    v.exp_us = 28000.0
-    for _ in range(20):
-        eng._service_ai_isp_auto(t)
-        t += 2.0
-    assert eng.ai_isp_active is True
-
-    # Cooldown check: bright light arrives (10ms) before engine cooldown -> stays on until cooldown passes
-    v.exp_us = 10000.0
-    for _ in range(10):
-        eng._service_ai_isp_auto(t)
-        t += 2.0
-    assert eng.ai_isp_active is True  # within 120s engine cooldown
-
-    t += 120.0  # advance past cooldown, hold bright sustained
     for _ in range(12):
         eng._service_ai_isp_auto(t)
         t += 2.0
-    assert eng.ai_isp_active is False, "sustained bright light (10ms exposure) after cooldown should turn AI ISP OFF"
-
+    assert eng._ai_isp_exp_ema_us is not None and eng._ai_isp_exp_ema_us > 55000.0  # exposure EMA tracked correctly
+    assert eng._ai_isp_auto_suggested is True  # weak light suggestion on
+    assert eng.ai_isp_active is False  # but NEVER switches running pipeline mid-run
+    assert eng.enricher.reloads == 0
 
 def test_run_exit_restores_original_config_bytes(tmp_path):
     eng, paths, orig_bytes = _make_engine(tmp_path, mode="on", auto_hold_s=30.0)
@@ -432,12 +396,48 @@ def test_run_exit_restores_original_config_bytes(tmp_path):
 
 def test_supervisor_tool_exec_routes_ai_isp_through_guarded_tool(tmp_path):
     eng, paths, _ = _make_engine(tmp_path, mode="off")
-    eng.ai_isp_cooldown_s = 0.0
     eng.enricher = _FakeEnricher()
     r = eng._supervisor_tool_exec("tune_sampling", {"ai_isp": "on"}, source="supervisor")
-    assert r["ok"] and r["ai_isp"] == "on" and r["ai_isp_active"] is True
-    assert eng.ai_isp_mode == "on" and eng.ai_isp_active is True
-    # Invalid ai_isp rejected by validate_and_clamp before touching pipeline
-    with pytest.raises(ToolArgumentError):
-        eng._supervisor_tool_exec("tune_sampling", {"ai_isp": "invalid_mode"}, source="supervisor")
-    assert eng.ai_isp_active is True
+    assert r["ok"] and r["ai_isp"] == "on" and r["deferred_to_next_start"] is True and r["ai_isp_active"] is False
+    assert eng.ai_isp_mode == "on" and eng.ai_isp_active is False
+    assert eng.enricher.reloads == 0
+
+def test_default_controller_never_touches_sensor_ini(tmp_path, monkeypatch):
+    fake_ini1 = tmp_path / "fake_os04d10.ini"
+    fake_ini2 = tmp_path / "fake_os04d10_720p.ini"
+    fake_ini1.write_text(INI_TEXT, encoding="utf-8")
+    fake_ini2.write_text(INI_TEXT, encoding="utf-8")
+    monkeypatch.setattr(AiIspFileController, "DEFAULT_INI_PATHS", (str(fake_ini1), str(fake_ini2)))
+
+    cfg = tmp_path / "configs"
+    cfg.write_text(CFG_TEXT, encoding="utf-8")
+    ctrl = AiIspFileController(boot_configs_path=cfg, backup_dir=tmp_path / "bak")
+    assert ctrl.ini_paths == []
+    assert [Path(p) for p in ctrl._targets()] == [cfg]
+
+    r1 = ctrl.apply_enabled(True)
+    assert r1["enabled"] is True and r1["changed_files"] == [str(cfg)]
+    assert "maix_npu_ai_isp=1" in cfg.read_text(encoding="utf-8")
+    assert fake_ini1.read_text(encoding="utf-8") == INI_TEXT
+    assert fake_ini2.read_text(encoding="utf-8") == INI_TEXT
+
+    ctrl.apply_enabled(False)
+    assert "maix_npu_ai_isp=0" in cfg.read_text(encoding="utf-8")
+    ctrl.restore_baseline()
+    assert cfg.read_bytes() == CFG_TEXT.encode("utf-8")
+    assert fake_ini1.read_text(encoding="utf-8") == INI_TEXT
+    assert fake_ini2.read_text(encoding="utf-8") == INI_TEXT
+
+
+def test_default_controller_empty_ini_default_and_explicit_list_still_supported(tmp_path):
+    # Omitting ini_paths defaults to no sensor ini management
+    ctrl = AiIspFileController(boot_configs_path=tmp_path / "nonexistent_cfg")
+    assert ctrl.ini_paths == []
+    assert ctrl.boot_configs_path == tmp_path / "nonexistent_cfg"
+
+
+def test_no_inplace_npu_reopen_method_exists():
+    from board.src.vision_front import MaixVisionFront
+    assert not hasattr(MaixVisionFront, "reopen_with_aiisp"), "dangerous in-process NPU reopen method must stay removed"
+    assert not hasattr(RuntimeEngine, "_reopen_pipeline_for_isp"), "engine must not have in-place pipeline reload helper"
+    assert hasattr(MaixVisionFront, "precheck_light_for_startup")

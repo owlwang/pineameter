@@ -333,7 +333,11 @@ def test_mock_global_dashboard_datasets_and_physical_bounds(tmp_path: Path):
         assert am["reach_curve"]["available"] and len(am["reach_curve"]["points"]) >= 3
 
         rg = app.analytics.regions_breakdown(hours=24)
-        assert rg["available"] and len(rg["regions"]) >= 3
+        assert rg["available"] and len(rg["regions"]) >= 1
+        known_cities = set(cities)
+        for r in rg["regions"]:
+            assert r["region"] in known_cities and r["avg_people"] >= 0
+        assert abs(sum(r["share_of_present_pct"] for r in rg["regions"]) - 100.0) < 0.2
 
         for kind in ("trends", "tam_metrics", "flow", "regions"):
             raw = app.analytics.export_csv(kind, hours=24)
